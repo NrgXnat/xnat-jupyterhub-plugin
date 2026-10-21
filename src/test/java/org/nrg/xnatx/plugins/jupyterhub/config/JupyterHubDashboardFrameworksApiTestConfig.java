@@ -9,17 +9,20 @@ import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.ProviderManager;
 import org.springframework.security.authentication.TestingAuthenticationProvider;
-import org.springframework.security.config.annotation.authentication.builders.AuthenticationManagerBuilder;
+import org.springframework.security.config.Customizer;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
-import org.springframework.security.config.annotation.web.configuration.WebSecurityConfigurerAdapter;
+import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 
 @Configuration
 @EnableWebMvc
 @EnableWebSecurity
 @Import({MockConfig.class, RestApiTestConfig.class})
-public class JupyterHubDashboardFrameworksApiTestConfig extends WebSecurityConfigurerAdapter {
+public class JupyterHubDashboardFrameworksApiTestConfig {
 
     @Bean
     public JupyterHubDashboardFrameworksApi jupyterHubDashboardFrameworksApi(final UserManagementServiceI mockUserManagementService,
@@ -39,9 +42,20 @@ public class JupyterHubDashboardFrameworksApiTestConfig extends WebSecurityConfi
         return contextService;
     }
 
-    @Override
-    protected void configure(AuthenticationManagerBuilder auth) {
-        auth.authenticationProvider(new TestingAuthenticationProvider());
+    @Bean
+    public AuthenticationManager authenticationManager() {
+        return new ProviderManager(new TestingAuthenticationProvider());
+    }
+
+    // SS6 removed WebSecurityConfigurerAdapter. This config only overrode configure(AuthenticationManagerBuilder),
+    // so it ran the adapter's default configure(HttpSecurity) (SS 5.7.14 WebSecurityConfigurerAdapter:373-379,
+    // CSRF on): declare that same chain explicitly rather than loosen it.
+    @Bean
+    public SecurityFilterChain securityFilterChain(final HttpSecurity http) throws Exception {
+        http.authorizeHttpRequests(requests -> requests.anyRequest().authenticated())
+            .formLogin(Customizer.withDefaults())
+            .httpBasic(Customizer.withDefaults());
+        return http.build();
     }
 
 }
