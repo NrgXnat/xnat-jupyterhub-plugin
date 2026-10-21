@@ -20,6 +20,7 @@ import org.nrg.xnatx.plugins.jupyterhub.models.DashboardScope;
 import org.nrg.xnatx.plugins.jupyterhub.services.DashboardConfigService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.authentication.TestingAuthenticationToken;
+import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.security.core.Authentication;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit4.SpringJUnit4ClassRunner;
@@ -74,7 +75,9 @@ public class JupyterHubDashboardConfigsApiTest {
         when(mockUser.getPassword()).thenReturn("mockUserPassword");
         when(mockUser.getID()).thenReturn(1);
         when(mockRoleService.isSiteAdmin(mockUser)).thenReturn(false);
-        mockAuthentication = new TestingAuthenticationToken(mockUser, mockUser.getPassword());
+        // 3-arg constructor: it sets authenticated=true. SS 6.1.7+ authenticated() requires that flag; SS 5.7's only
+        // required non-anonymous, which is all the old 2-arg (authenticated=false) token ever satisfied.
+        mockAuthentication = new TestingAuthenticationToken(mockUser, mockUser.getPassword(), AuthorityUtils.NO_AUTHORITIES);
 
         // Setup dashboard config
         Dashboard dashboard1 = Dashboard.builder()

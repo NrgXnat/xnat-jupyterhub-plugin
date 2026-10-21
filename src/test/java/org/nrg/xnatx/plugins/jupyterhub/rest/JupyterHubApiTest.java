@@ -21,6 +21,7 @@ import org.nrg.xnatx.plugins.jupyterhub.services.UserOptionsService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.TestingAuthenticationToken;
+import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.security.core.Authentication;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit4.SpringJUnit4ClassRunner;
@@ -31,7 +32,7 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
-import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
@@ -94,7 +95,9 @@ public class JupyterHubApiTest {
         when(admin.getID()).thenReturn(adminId);
         when(mockRoleService.isSiteAdmin(admin)).thenReturn(true);
         when(mockUserManagementService.getUser(ADMIN_USERNAME)).thenReturn(admin);
-        ADMIN_AUTH = new TestingAuthenticationToken(admin, adminPassword);
+        // 3-arg constructor: it sets authenticated=true. SS 6.1.7+ authenticated() requires that flag; SS 5.7's only
+        // required non-anonymous, which is all the old 2-arg (authenticated=false) token ever satisfied.
+        ADMIN_AUTH = new TestingAuthenticationToken(admin, adminPassword, AuthorityUtils.NO_AUTHORITIES);
 
         final String nonAdminPassword = "non-admin-pass";
         final Integer nonAdminId = 2;
@@ -105,9 +108,12 @@ public class JupyterHubApiTest {
         when(admin.getID()).thenReturn(nonAdminId);
         when(mockRoleService.isSiteAdmin(nonAdmin)).thenReturn(false);
         when(mockUserManagementService.getUser(NON_ADMIN_USERNAME)).thenReturn(nonAdmin);
-        NONADMIN_AUTH = new TestingAuthenticationToken(nonAdmin, nonAdminPassword);
+        NONADMIN_AUTH = new TestingAuthenticationToken(nonAdmin, nonAdminPassword, AuthorityUtils.NO_AUTHORITIES);
 
         // Mock the JupyterHub servers
+        // Timestamps use ZoneOffset.UTC, not ZoneId.of("UTC"): since jackson-datatype-jsr310 2.15 the deserializer
+        // normalizes the context zone (InstantDeserializer.getZone), so responses come back as Z, and
+        // ZonedDateTime.equals compares zones.
         Map<String, String> environmentalVariables = new HashMap<>();
         environmentalVariables.put("XNAT_HOST", "fake://localhost");
 
@@ -171,8 +177,8 @@ public class JupyterHubApiTest {
                 .name("")
                 .ready(true)
                 .url("/jupyterhub/users/" + NON_ADMIN_USERNAME + "/server")
-                .started(ZonedDateTime.now().withZoneSameInstant(ZoneId.of("UTC")).truncatedTo(ChronoUnit.MICROS))
-                .last_activity(ZonedDateTime.now().withZoneSameInstant(ZoneId.of("UTC")).truncatedTo(ChronoUnit.MICROS))
+                .started(ZonedDateTime.now().withZoneSameInstant(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS))
+                .last_activity(ZonedDateTime.now().withZoneSameInstant(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS))
                 //.user_options(userOptions)
                 .build();
 
@@ -181,8 +187,8 @@ public class JupyterHubApiTest {
                 .name(servername)
                 .ready(true)
                 .url("/jupyterhub/users/" + NON_ADMIN_USERNAME + "/server/test-server")
-                .started(ZonedDateTime.now().withZoneSameInstant(ZoneId.of("UTC")).truncatedTo(ChronoUnit.MICROS))
-                .last_activity(ZonedDateTime.now().withZoneSameInstant(ZoneId.of("UTC")).truncatedTo(ChronoUnit.MICROS))
+                .started(ZonedDateTime.now().withZoneSameInstant(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS))
+                .last_activity(ZonedDateTime.now().withZoneSameInstant(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS))
                 //.user_options(userOptions)
                 .build();
 
@@ -193,7 +199,7 @@ public class JupyterHubApiTest {
                 .roles(Collections.emptyList())
                 .groups(Collections.emptyList())
                 .server("/jupyterhub/users/" + ADMIN_USERNAME + "/server")
-                .last_activity(ZonedDateTime.now().withZoneSameInstant(ZoneId.of("UTC")).truncatedTo(ChronoUnit.MICROS))
+                .last_activity(ZonedDateTime.now().withZoneSameInstant(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS))
                 .servers(Collections.singletonMap(servername, dummyNamedServer))
                 .build();
 
@@ -203,7 +209,7 @@ public class JupyterHubApiTest {
                 .roles(Collections.emptyList())
                 .groups(Collections.emptyList())
                 .server("/jupyterhub/users/" + NON_ADMIN_USERNAME + "/server")
-                .last_activity(ZonedDateTime.now().withZoneSameInstant(ZoneId.of("UTC")).truncatedTo(ChronoUnit.MICROS))
+                .last_activity(ZonedDateTime.now().withZoneSameInstant(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS))
                 .servers(Collections.singletonMap(servername, dummyNamedServer))
                 .build();
 
