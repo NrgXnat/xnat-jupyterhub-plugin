@@ -46,6 +46,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.sql.SQLException;
 import java.util.*;
+import java.util.function.Function;
 import java.util.function.IntConsumer;
 import java.util.stream.Collectors;
 
@@ -92,15 +93,15 @@ public class DefaultUserOptionsService implements UserOptionsService {
     }
     @Override
     public Map<String, String> getProjectPaths(final UserI user, final List<String> projectIds, @Nullable String eventTrackingId) throws BaseXnatExperimentdata.UnknownPrimaryProjectException, DBPoolException, SQLException, InvalidArchiveStructure, IOException {
-        final Path sharedLinksDirectory = eventTrackingId == null ? null : Paths.get(JupyterHubPreferences.SHARED_PROJECT_STRING, eventTrackingId);
+        final Function<String, Path> sharedLinksDirectory = eventTrackingId == null ? null : projectId -> Paths.get(JupyterHubPreferences.SHARED_PROJECT_STRING, eventTrackingId);
         return getProjectPaths(user, projectIds, sharedLinksDirectory, eventTrackingId);
     }
 
     /**
-     * With a shared links directory, a project with shared data is mounted as one directory of links to its own and
-     * its shared data.
+     * With a shared links directory for each project, a project with shared data is mounted as one directory of links
+     * to its own and its shared data.
      */
-    private Map<String, String> getProjectPaths(final UserI user, final List<String> projectIds, @Nullable final Path sharedLinksDirectory, @Nullable final String eventTrackingId) throws BaseXnatExperimentdata.UnknownPrimaryProjectException, DBPoolException, SQLException, InvalidArchiveStructure, IOException {
+    private Map<String, String> getProjectPaths(final UserI user, final List<String> projectIds, @Nullable final Function<String, Path> sharedLinksDirectory, @Nullable final String eventTrackingId) throws BaseXnatExperimentdata.UnknownPrimaryProjectException, DBPoolException, SQLException, InvalidArchiveStructure, IOException {
         Map<String, String> projectPaths = new HashMap<>();
 
         for (String projectId: projectIds) {
@@ -136,7 +137,7 @@ public class DefaultUserOptionsService implements UserOptionsService {
                 };
             }
             projectPaths.put("/data/projects/" + projectId, String.valueOf(
-                    FileUtils.createDirectoryForSharedData(allSharedPaths, sharedLinksDirectory, progressCallback)));
+                    FileUtils.createDirectoryForSharedData(allSharedPaths, sharedLinksDirectory.apply(projectId), progressCallback)));
         }
         return projectPaths;
     }
@@ -440,7 +441,7 @@ public class DefaultUserOptionsService implements UserOptionsService {
 
     @Override
     public List<Mount> getProjectMounts(final UserI user, @Nullable final String sharedDataId) throws BaseXnatExperimentdata.UnknownPrimaryProjectException, DBPoolException, SQLException, InvalidArchiveStructure, IOException {
-        final Path sharedLinksDirectory = sharedDataId == null ? null : getMountsSharedLinksDirectory(user, sharedDataId);
+        final Function<String, Path> sharedLinksDirectory = sharedDataId == null ? null : projectId -> getMountsSharedLinksDirectory(user, sharedDataId).resolve(projectId);
         return toReadOnlyMounts(getProjectPaths(user, permissionsHelper.getReadableProjects(user), sharedLinksDirectory, null));
     }
 

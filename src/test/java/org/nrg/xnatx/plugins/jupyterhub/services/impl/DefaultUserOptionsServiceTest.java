@@ -4,20 +4,34 @@ import org.apache.commons.lang3.StringUtils;
 import org.junit.After;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.mockito.MockedStatic;
 import org.mockito.Mockito;
+import org.nrg.xdat.om.XnatProjectdata;
+import org.nrg.xdat.om.base.BaseXnatProjectdata;
+import org.nrg.xft.security.UserI;
+import org.nrg.xnat.utils.FileUtils;
 import org.nrg.xnat.compute.models.*;
 import org.nrg.xnatx.plugins.jupyterhub.config.DefaultUserOptionsServiceConfig;
 import org.nrg.xnatx.plugins.jupyterhub.models.docker.TaskTemplate;
 import org.nrg.xnatx.plugins.jupyterhub.preferences.JupyterHubPreferences;
+import org.nrg.xnatx.plugins.jupyterhub.utils.PermissionsHelper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit4.SpringJUnit4ClassRunner;
 
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.*;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.Matchers.contains;
 import static org.junit.Assert.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
 
 @RunWith(SpringJUnit4ClassRunner.class)
@@ -26,11 +40,13 @@ public class DefaultUserOptionsServiceTest {
 
     @Autowired private DefaultUserOptionsService userOptionsService;
     @Autowired private JupyterHubPreferences mockJupyterHubPreferences;
+    @Autowired private PermissionsHelper mockPermissionsHelper;
 
     @After
     public void after() {
         Mockito.reset(
-                mockJupyterHubPreferences
+                mockJupyterHubPreferences,
+                mockPermissionsHelper
         );
     }
 
@@ -78,6 +94,34 @@ public class DefaultUserOptionsServiceTest {
         assertThat(mounts, contains(
                 org.nrg.xnatx.plugins.jupyterhub.models.docker.Mount.builder().source("./ProjectA/arc001").target("/data/projects/ProjectA/experiments").type("bind").readOnly(true).build(),
                 org.nrg.xnatx.plugins.jupyterhub.models.docker.Mount.builder().source("./ProjectB/resources").target("/data/projects/ProjectB/resources").type("bind").readOnly(true).build()));
+    }
+
+    @Test
+    public void testGetProjectMountsGivesEachSharedProjectItsOwnLinks() throws Exception {
+        when(mockJupyterHubPreferences.getPathTranslationArchivePrefix()).thenReturn("/data/xnat/archive");
+        when(mockJupyterHubPreferences.getPathTranslationArchiveDockerPrefix()).thenReturn(".");
+
+        final UserI user = mock(UserI.class);
+        when(user.getUsername()).thenReturn("andy");
+        when(mockPermissionsHelper.getReadableProjects(user)).thenReturn(Arrays.asList("ProjectA", "ProjectB"));
+
+        final Map<Path, Path> sharedPaths = Collections.singletonMap(
+                Paths.get("/data/xnat/archive/Other/arc001/Session1/SCANS/1/file.dcm"),
+                Paths.get("experiments/Session1/SCANS/1/file.dcm"));
+
+        try (MockedStatic<BaseXnatProjectdata> projects = mockStatic(BaseXnatProjectdata.class);
+             MockedStatic<FileUtils> fileUtils = mockStatic(FileUtils.class)) {
+            projects.when(() -> BaseXnatProjectdata.getXnatProjectdatasById(any(), eq(user), anyBoolean())).thenReturn(mock(XnatProjectdata.class));
+            fileUtils.when(() -> FileUtils.getAllSharedPaths(any(), eq(user), anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean())).thenReturn(sharedPaths);
+            fileUtils.when(() -> FileUtils.createDirectoryForSharedData(eq(sharedPaths), any(Path.class), isNull()))
+                     .thenAnswer(invocation -> Paths.get("/data/xnat/archive/SHARED.PROJECT.DATA.STORAGE.DIRECTORY").resolve(invocation.<Path>getArgument(1)));
+
+            final List<org.nrg.xnatx.plugins.jupyterhub.models.docker.Mount> mounts = userOptionsService.getProjectMounts(user, "abc-123");
+
+            assertThat(mounts, contains(
+                    org.nrg.xnatx.plugins.jupyterhub.models.docker.Mount.builder().source("./SHARED.PROJECT.DATA.STORAGE.DIRECTORY/jupyter-mounts/andy/abc-123/ProjectA").target("/data/projects/ProjectA").type("bind").readOnly(true).build(),
+                    org.nrg.xnatx.plugins.jupyterhub.models.docker.Mount.builder().source("./SHARED.PROJECT.DATA.STORAGE.DIRECTORY/jupyter-mounts/andy/abc-123/ProjectB").target("/data/projects/ProjectB").type("bind").readOnly(true).build()));
+        }
     }
 
     @Test
