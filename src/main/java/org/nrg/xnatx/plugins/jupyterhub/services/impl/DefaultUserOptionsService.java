@@ -92,79 +92,70 @@ public class DefaultUserOptionsService implements UserOptionsService {
     }
     @Override
     public Map<String, String> getProjectPaths(final UserI user, final List<String> projectIds, @Nullable String eventTrackingId) throws BaseXnatExperimentdata.UnknownPrimaryProjectException, DBPoolException, SQLException, InvalidArchiveStructure, IOException {
+        final Path sharedLinksDirectory = eventTrackingId == null ? null : Paths.get(JupyterHubPreferences.SHARED_PROJECT_STRING, eventTrackingId);
+        return getProjectPaths(user, projectIds, sharedLinksDirectory, eventTrackingId);
+    }
+
+    /**
+     * With a shared links directory, a project with shared data is mounted as one directory of links to its own and
+     * its shared data.
+     */
+    private Map<String, String> getProjectPaths(final UserI user, final List<String> projectIds, @Nullable final Path sharedLinksDirectory, @Nullable final String eventTrackingId) throws BaseXnatExperimentdata.UnknownPrimaryProjectException, DBPoolException, SQLException, InvalidArchiveStructure, IOException {
         Map<String, String> projectPaths = new HashMap<>();
 
         for (String projectId: projectIds) {
             XnatProjectdata xnatProjectdata = XnatProjectdata.getXnatProjectdatasById(projectId, user, false);
-
-            if (xnatProjectdata != null) {
-                //In this case we're creating a directory for both shared and standard data for a project as one folder
-                //should always be the case for basic project based needs not used for stored searches etc.
-                if (eventTrackingId != null) {
-                        Map<Path, Path> allSharedPaths = FileUtils.getAllSharedPaths(projectId, user, true, true, true, true);
-                        if (allSharedPaths.isEmpty()) {
-                            // Hot fix. I don't like the code duplication, but it resolves the issue safely for now.
-                            // Need to figure out what to do with stored searches before refactoring.
-                            final Path projectDirectory = Paths.get(xnatProjectdata.getRootArchivePath() + xnatProjectdata.getCurrentArc());
-                            if (Files.exists(projectDirectory)) {
-                                projectPaths.put("/data/projects/" + projectId + "/experiments", projectDirectory.toString());
-                            }
-
-                            // Project resources
-                            final Path resourceDirectory = Paths.get(xnatProjectdata.getRootArchivePath() + "/resources");
-                            if (Files.exists(resourceDirectory)) {
-                                projectPaths.put("/data/projects/" + projectId + "/resources", resourceDirectory.toString());
-                            }
-
-                            // Subject resources
-                            final Path subjectResourceDirectory = Paths.get(xnatProjectdata.getRootArchivePath() + "/subjects");
-                            if (Files.exists(subjectResourceDirectory)) {
-                                projectPaths.put("/data/projects/" + projectId + "/subjects", subjectResourceDirectory.toString());
-                            }
-                        } else {
-                            final int fileCount = allSharedPaths.size();
-                            final boolean useHardLink = "hard_link".equals(XDAT.getSiteConfigPreferences().getFileOperationUsedForJobsWithSharedData());
-                            final String mode = useHardLink ? "linked" : "copied";
-                            eventService.triggerEvent(JupyterServerEvent.progress(eventTrackingId, user.getID(),
-                                    JupyterServerEventI.Operation.Start, 25,
-                                    String.format("Preparing data for project %s (contains shared data) — %,d files to be %s. This may take a moment.",
-                                            projectId, fileCount, mode)));
-                            Path sharedLinksDirectory = Paths.get(JupyterHubPreferences.SHARED_PROJECT_STRING, eventTrackingId);
-                            final long startTime = System.nanoTime();
-                            IntConsumer progressCallback = processed -> {
-                                long elapsedSec = (System.nanoTime() - startTime) / 1_000_000_000;
-                                eventService.triggerEvent(JupyterServerEvent.progress(eventTrackingId, user.getID(),
-                                        JupyterServerEventI.Operation.Start, 25,
-                                        String.format("%,d / %,d files %s (%ds elapsed)",
-                                                processed, fileCount, mode, elapsedSec)));
-                            };
-                            projectPaths.put("/data/projects/" + projectId, String.valueOf(
-                                    FileUtils.createDirectoryForSharedData(allSharedPaths, sharedLinksDirectory, progressCallback)));
-                        }
-                } else {
-                    //here we're working with stored searches and the like
-                    // Experiments
-                    final Path projectDirectory = Paths.get(xnatProjectdata.getRootArchivePath() + xnatProjectdata.getCurrentArc());
-                    if (Files.exists(projectDirectory)) {
-                        projectPaths.put("/data/projects/" + projectId + "/experiments", projectDirectory.toString());
-                    }
-
-                    // Project resources
-                    final Path resourceDirectory = Paths.get(xnatProjectdata.getRootArchivePath() + "/resources");
-                    if (Files.exists(resourceDirectory)) {
-                        projectPaths.put("/data/projects/" + projectId + "/resources", resourceDirectory.toString());
-                    }
-
-                    // Subject resources
-                    final Path subjectResourceDirectory = Paths.get(xnatProjectdata.getRootArchivePath() + "/subjects");
-                    if (Files.exists(subjectResourceDirectory)) {
-                        projectPaths.put("/data/projects/" + projectId + "/subjects", subjectResourceDirectory.toString());
-                    }
-                }
-
+            if (xnatProjectdata == null) {
+                continue;
             }
+
+            final Map<Path, Path> allSharedPaths = sharedLinksDirectory == null
+                    ? Collections.emptyMap()
+                    : FileUtils.getAllSharedPaths(projectId, user, true, true, true, true);
+            if (allSharedPaths.isEmpty()) {
+                putProjectDirectories(projectPaths, projectId, xnatProjectdata);
+                continue;
+            }
+
+            IntConsumer progressCallback = null;
+            if (eventTrackingId != null) {
+                final int fileCount = allSharedPaths.size();
+                final boolean useHardLink = "hard_link".equals(XDAT.getSiteConfigPreferences().getFileOperationUsedForJobsWithSharedData());
+                final String mode = useHardLink ? "linked" : "copied";
+                eventService.triggerEvent(JupyterServerEvent.progress(eventTrackingId, user.getID(),
+                        JupyterServerEventI.Operation.Start, 25,
+                        String.format("Preparing data for project %s (contains shared data) — %,d files to be %s. This may take a moment.",
+                                projectId, fileCount, mode)));
+                final long startTime = System.nanoTime();
+                progressCallback = processed -> {
+                    long elapsedSec = (System.nanoTime() - startTime) / 1_000_000_000;
+                    eventService.triggerEvent(JupyterServerEvent.progress(eventTrackingId, user.getID(),
+                            JupyterServerEventI.Operation.Start, 25,
+                            String.format("%,d / %,d files %s (%ds elapsed)",
+                                    processed, fileCount, mode, elapsedSec)));
+                };
+            }
+            projectPaths.put("/data/projects/" + projectId, String.valueOf(
+                    FileUtils.createDirectoryForSharedData(allSharedPaths, sharedLinksDirectory, progressCallback)));
         }
         return projectPaths;
+    }
+
+    private void putProjectDirectories(final Map<String, String> projectPaths, final String projectId, final XnatProjectdata xnatProjectdata) throws BaseXnatExperimentdata.UnknownPrimaryProjectException {
+        final Path experimentsDirectory = Paths.get(xnatProjectdata.getRootArchivePath() + xnatProjectdata.getCurrentArc());
+        if (Files.exists(experimentsDirectory)) {
+            projectPaths.put("/data/projects/" + projectId + "/experiments", experimentsDirectory.toString());
+        }
+
+        final Path resourceDirectory = Paths.get(xnatProjectdata.getRootArchivePath() + "/resources");
+        if (Files.exists(resourceDirectory)) {
+            projectPaths.put("/data/projects/" + projectId + "/resources", resourceDirectory.toString());
+        }
+
+        final Path subjectResourceDirectory = Paths.get(xnatProjectdata.getRootArchivePath() + "/subjects");
+        if (Files.exists(subjectResourceDirectory)) {
+            projectPaths.put("/data/projects/" + projectId + "/subjects", subjectResourceDirectory.toString());
+        }
     }
 
     @Override
@@ -411,15 +402,7 @@ public class DefaultUserOptionsService implements UserOptionsService {
                 .readOnly(false)
                 .build();
 
-        // Add xnat data mounts
-        final List<Mount> xnatDataMounts = paths.entrySet().stream()
-                .map((entry) -> Mount.builder()
-                        .source(translateArchivePath(entry.getValue()))
-                        .target(Paths.get(entry.getKey()).toString())
-                        .type("bind")
-                        .readOnly(true)
-                        .build())
-                .collect(Collectors.toList());
+        final List<Mount> xnatDataMounts = toReadOnlyMounts(paths);
 
         // Collect mounts
         final List<Mount> mounts = new ArrayList<>(Collections.emptyList());
@@ -453,6 +436,33 @@ public class DefaultUserOptionsService implements UserOptionsService {
         log.debug("Removing user options for user '{}' server '{}'", user.getUsername(), servername);
         Optional<UserOptionsEntity> userOptionsEntity = userOptionsEntityService.find(user.getID(), servername);
         userOptionsEntity.ifPresent(userOptionsEntityService::delete);
+    }
+
+    @Override
+    public List<Mount> getProjectMounts(final UserI user, @Nullable final String sharedDataId) throws BaseXnatExperimentdata.UnknownPrimaryProjectException, DBPoolException, SQLException, InvalidArchiveStructure, IOException {
+        final Path sharedLinksDirectory = sharedDataId == null ? null : getMountsSharedLinksDirectory(user, sharedDataId);
+        return toReadOnlyMounts(getProjectPaths(user, permissionsHelper.getReadableProjects(user), sharedLinksDirectory, null));
+    }
+
+    @Override
+    public void removeProjectMounts(final UserI user, final String sharedDataId) throws IOException {
+        FileUtils.removeCombinedFolder(getMountsSharedLinksDirectory(user, sharedDataId));
+    }
+
+    private Path getMountsSharedLinksDirectory(final UserI user, final String sharedDataId) {
+        return Paths.get(JupyterHubPreferences.SHARED_MOUNTS_STRING, user.getUsername(), sharedDataId);
+    }
+
+    protected List<Mount> toReadOnlyMounts(final Map<String, String> paths) {
+        return paths.entrySet().stream()
+                .sorted(Map.Entry.comparingByKey())
+                .map((entry) -> Mount.builder()
+                        .source(translateArchivePath(entry.getValue()))
+                        .target(Paths.get(entry.getKey()).toString())
+                        .type("bind")
+                        .readOnly(true)
+                        .build())
+                .collect(Collectors.toList());
     }
 
     /**

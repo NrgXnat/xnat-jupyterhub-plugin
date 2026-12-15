@@ -4,18 +4,22 @@ import io.swagger.annotations.*;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.nrg.framework.annotations.XapiRestController;
+import org.nrg.xapi.exceptions.DataFormatException;
 import org.nrg.xapi.exceptions.InsufficientPrivilegesException;
 import org.nrg.xapi.exceptions.NotFoundException;
 import org.nrg.xapi.rest.AbstractXapiRestController;
 import org.nrg.xapi.rest.AuthorizedRoles;
 import org.nrg.xapi.rest.Username;
 import org.nrg.xapi.rest.XapiRequestMapping;
+import org.nrg.xdat.om.base.BaseXnatExperimentdata;
 import org.nrg.xdat.security.helpers.AccessLevel;
 import org.nrg.xdat.security.services.RoleHolder;
 import org.nrg.xdat.security.services.UserManagementServiceI;
 import org.nrg.xdat.security.user.exceptions.UserInitException;
 import org.nrg.xdat.security.user.exceptions.UserNotFoundException;
+import org.nrg.xft.exception.DBPoolException;
 import org.nrg.xft.security.UserI;
+import org.nrg.xnat.exceptions.InvalidArchiveStructure;
 import org.nrg.xnat.tracking.entities.EventTrackingData;
 import org.nrg.xnat.tracking.services.EventTrackingDataHibernateService;
 import org.nrg.xnatx.plugins.jupyterhub.client.models.Hub;
@@ -24,19 +28,25 @@ import org.nrg.xnatx.plugins.jupyterhub.client.models.Token;
 import org.nrg.xnatx.plugins.jupyterhub.client.models.User;
 import org.nrg.xnatx.plugins.jupyterhub.models.ServerStartRequest;
 import org.nrg.xnatx.plugins.jupyterhub.models.XnatUserOptions;
+import org.nrg.xnatx.plugins.jupyterhub.models.docker.Mount;
 import org.nrg.xnatx.plugins.jupyterhub.preferences.JupyterHubPreferences;
 import org.nrg.xnatx.plugins.jupyterhub.services.JupyterHubService;
 import org.nrg.xnatx.plugins.jupyterhub.services.UserOptionsService;
 import org.nrg.xnatx.plugins.jupyterhub.utils.RoleUtils;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
 
+import java.io.IOException;
+import java.sql.SQLException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 import static org.springframework.http.MediaType.APPLICATION_JSON_VALUE;
 import static org.springframework.web.bind.annotation.RequestMethod.*;
@@ -46,6 +56,8 @@ import static org.springframework.web.bind.annotation.RequestMethod.*;
 @RequestMapping("/jupyterhub")
 @Slf4j
 public class JupyterHubApi extends AbstractXapiRestController {
+
+    private static final Pattern SHARED_DATA_ID = Pattern.compile("^[A-Za-z0-9-]{1,64}$");
 
     private final JupyterHubService jupyterHubService;
     private final UserOptionsService jupyterHubUserOptionsService;
@@ -210,6 +222,43 @@ public class JupyterHubApi extends AbstractXapiRestController {
                                           @ApiParam(value = "servername", required = true) @PathVariable("servername") @Username final String servername) throws UserNotFoundException, UserInitException, NotFoundException {
         UserI user = getUserManagementService().getUser(username);
         return jupyterHubUserOptionsService.retrieveUserOptions(user, servername).orElseThrow(() -> new NotFoundException("User options not found."));
+    }
+
+    @ApiOperation(value = "Returns read-only data mounts for every project the current user can read.",
+                  notes = "For a JupyterHub that starts servers itself instead of through XNAT. Mounts only: no image, hardware, or environment. "
+                          + "With a sharedDataId, projects with shared data are mounted from a directory of links that "
+                          + "lasts until the mounts are deleted with the same ID.",
+                  response = Mount.class, responseContainer = "List")
+    @ApiResponses({@ApiResponse(code = 200, message = "Successfully retrieved the mounts."),
+                   @ApiResponse(code = 400, message = "Invalid shared data ID."),
+                   @ApiResponse(code = 401, message = "Must be authenticated to access the XNAT REST API."),
+                   @ApiResponse(code = 500, message = "Unexpected error")})
+    @XapiRequestMapping(value = "/mounts", produces = APPLICATION_JSON_VALUE, method = GET, restrictTo = AccessLevel.Authenticated)
+    public List<Mount> getMounts(@ApiParam(value = "Letters, digits and dashes, at most 64 characters, such as a UUID.")
+                                 @RequestParam(value = "sharedDataId", required = false) final String sharedDataId) throws DataFormatException, BaseXnatExperimentdata.UnknownPrimaryProjectException, DBPoolException, SQLException, InvalidArchiveStructure, IOException {
+        if (sharedDataId != null) {
+            validateSharedDataId(sharedDataId);
+        }
+        return jupyterHubUserOptionsService.getProjectMounts(getSessionUser(), sharedDataId);
+    }
+
+    @ApiOperation(value = "Removes the shared data links made for the current user's mounts with this ID.")
+    @ApiResponses({@ApiResponse(code = 204, message = "Removed, or there was nothing to remove."),
+                   @ApiResponse(code = 400, message = "Invalid shared data ID."),
+                   @ApiResponse(code = 401, message = "Must be authenticated to access the XNAT REST API."),
+                   @ApiResponse(code = 500, message = "Unexpected error")})
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @XapiRequestMapping(value = "/mounts/{sharedDataId}", method = DELETE, restrictTo = AccessLevel.Authenticated)
+    public void deleteMounts(@ApiParam(value = "The ID used to get the mounts.", required = true)
+                             @PathVariable("sharedDataId") final String sharedDataId) throws DataFormatException, IOException {
+        validateSharedDataId(sharedDataId);
+        jupyterHubUserOptionsService.removeProjectMounts(getSessionUser(), sharedDataId);
+    }
+
+    private static void validateSharedDataId(final String sharedDataId) throws DataFormatException {
+        if (!SHARED_DATA_ID.matcher(sharedDataId).matches()) {
+            throw new DataFormatException("Shared data ID must be 1 to 64 letters, digits and dashes.");
+        }
     }
 
     @ApiOperation(value = "Event tracking for the Jupyter notebook server", hidden = true)

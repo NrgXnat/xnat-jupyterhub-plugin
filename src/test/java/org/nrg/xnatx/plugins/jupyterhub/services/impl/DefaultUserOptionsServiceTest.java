@@ -16,6 +16,7 @@ import org.springframework.test.context.junit4.SpringJUnit4ClassRunner;
 import java.util.*;
 
 import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.Matchers.contains;
 import static org.junit.Assert.*;
 import static org.mockito.Mockito.when;
 
@@ -61,6 +62,22 @@ public class DefaultUserOptionsServiceTest {
 
         // Verify workspace path translation
         assertThat(translated, is(("/docker/data/xnat/workspaces/users/andy")));
+    }
+
+    @Test
+    public void testToReadOnlyMounts() {
+        when(mockJupyterHubPreferences.getPathTranslationArchivePrefix()).thenReturn("/data/xnat/archive");
+        when(mockJupyterHubPreferences.getPathTranslationArchiveDockerPrefix()).thenReturn(".");
+
+        final Map<String, String> paths = new HashMap<>();
+        paths.put("/data/projects/ProjectB/resources", "/data/xnat/archive/ProjectB/resources");
+        paths.put("/data/projects/ProjectA/experiments", "/data/xnat/archive/ProjectA/arc001");
+
+        final List<org.nrg.xnatx.plugins.jupyterhub.models.docker.Mount> mounts = userOptionsService.toReadOnlyMounts(paths);
+
+        assertThat(mounts, contains(
+                org.nrg.xnatx.plugins.jupyterhub.models.docker.Mount.builder().source("./ProjectA/arc001").target("/data/projects/ProjectA/experiments").type("bind").readOnly(true).build(),
+                org.nrg.xnatx.plugins.jupyterhub.models.docker.Mount.builder().source("./ProjectB/resources").target("/data/projects/ProjectB/resources").type("bind").readOnly(true).build()));
     }
 
     @Test

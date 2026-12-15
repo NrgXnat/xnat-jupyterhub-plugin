@@ -5,6 +5,7 @@ import org.nrg.xft.exception.DBPoolException;
 import org.nrg.xft.security.UserI;
 import org.nrg.xnat.exceptions.InvalidArchiveStructure;
 import org.nrg.xnatx.plugins.jupyterhub.models.XnatUserOptions;
+import org.nrg.xnatx.plugins.jupyterhub.models.docker.Mount;
 
 import java.io.IOException;
 import java.sql.SQLException;
@@ -22,6 +23,8 @@ public interface UserOptionsService {
     Map<String, String> getExperimentPaths(UserI user, List<String> experimentIds);
     Map<String, String> getImageScanPath(UserI user, Integer imageScanId);
     Map<String, String> getImageScanPaths(UserI user, List<Integer> imageScanIds);
+    List<Mount> getProjectMounts(UserI user, String sharedDataId) throws BaseXnatExperimentdata.UnknownPrimaryProjectException, DBPoolException, SQLException, InvalidArchiveStructure, IOException;
+    void removeProjectMounts(UserI user, String sharedDataId) throws IOException;
     Map<String, String> getStoredSearchPaths(UserI user, String storedSearchId, String projectId) throws BaseXnatExperimentdata.UnknownPrimaryProjectException, DBPoolException, SQLException, InvalidArchiveStructure, IOException;
 
     Optional<XnatUserOptions> retrieveUserOptions(UserI user);

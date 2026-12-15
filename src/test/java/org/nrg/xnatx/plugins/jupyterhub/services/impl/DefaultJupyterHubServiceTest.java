@@ -728,6 +728,15 @@ public class DefaultJupyterHubServiceTest {
         verify(mockUserOptionsService, times(1)).removeUserOptions(eq(user), eq(server_long_running.getName()));
     }
 
+    @Test
+    public void testCleanupOrphanedSharedDataDirs_Disabled() {
+        when(mockJupyterHubPreferences.getCleanupOrphanedSharedData()).thenReturn(false);
+
+        jupyterHubService.cleanupOrphanedSharedDataDirs();
+
+        verify(mockJupyterHubClient, never()).getUsers();
+    }
+
     @Test(timeout = 3000)
     public void testCullLongRunningServers_NoCull_Disabled() throws InterruptedException {
         // Setup -> timeout set to zero

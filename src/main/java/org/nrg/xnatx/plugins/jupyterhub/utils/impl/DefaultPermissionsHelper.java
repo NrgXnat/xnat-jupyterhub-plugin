@@ -10,6 +10,8 @@ import org.nrg.xnatx.plugins.jupyterhub.utils.PermissionsHelper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import java.util.List;
+
 @Service
 @Slf4j
 public class DefaultPermissionsHelper implements PermissionsHelper {
@@ -42,6 +44,11 @@ public class DefaultPermissionsHelper implements PermissionsHelper {
         } else {
             return canReadProjSubjExp(user, projectId, entityId, xsiType);
         }
+    }
+
+    @Override
+    public List<String> getReadableProjects(final UserI user) {
+        return permissionsService.getUserReadableProjects(user);
     }
 
     /**

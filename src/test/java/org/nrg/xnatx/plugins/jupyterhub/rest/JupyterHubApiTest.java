@@ -1,5 +1,6 @@
 package org.nrg.xnatx.plugins.jupyterhub.rest;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.After;
 import org.junit.Before;
@@ -629,6 +630,92 @@ public class JupyterHubApiTest {
         XnatUserOptions responseUserOptions = mapper.readValue(response, XnatUserOptions.class);
 
         assertEquals(userOptions, responseUserOptions);
+    }
+
+    @Test
+    public void testGetMounts() throws Exception {
+        final List<Mount> mounts = Arrays.asList(
+                Mount.builder().source("ProjectA/arc001").target("/data/projects/ProjectA/experiments").type("bind").readOnly(true).build(),
+                Mount.builder().source("ProjectB/resources").target("/data/projects/ProjectB/resources").type("bind").readOnly(true).build());
+        when(mockUserOptionsService.getProjectMounts(eq(nonAdmin), isNull())).thenReturn(mounts);
+
+        final MockHttpServletRequestBuilder request = MockMvcRequestBuilders
+                .get("/jupyterhub/mounts")
+                .accept(JSON)
+                .with(authentication(NONADMIN_AUTH))
+                .with(csrf())
+                .with(testSecurityContext());
+
+        final String response =
+                mockMvc.perform(request)
+                        .andExpect(status().isOk())
+                        .andExpect(content().contentType(JSON))
+                        .andReturn()
+                        .getResponse()
+                        .getContentAsString();
+
+        final List<Mount> responseMounts = mapper.readValue(response, new TypeReference<List<Mount>>() {});
+        assertEquals(mounts, responseMounts);
+    }
+
+    @Test
+    public void testGetMountsWithSharedDataId() throws Exception {
+        final String sharedDataId = "0b6f9a8e-4c1d-4e7a-9f3b-2d5c8e1a7f60";
+
+        final MockHttpServletRequestBuilder request = MockMvcRequestBuilders
+                .get("/jupyterhub/mounts")
+                .param("sharedDataId", sharedDataId)
+                .accept(JSON)
+                .with(authentication(NONADMIN_AUTH))
+                .with(csrf())
+                .with(testSecurityContext());
+
+        mockMvc.perform(request).andExpect(status().isOk());
+
+        verify(mockUserOptionsService, times(1)).getProjectMounts(eq(nonAdmin), eq(sharedDataId));
+    }
+
+    @Test
+    public void testGetMountsRejectsInvalidSharedDataId() throws Exception {
+        final MockHttpServletRequestBuilder request = MockMvcRequestBuilders
+                .get("/jupyterhub/mounts")
+                .param("sharedDataId", "../other-user")
+                .accept(JSON)
+                .with(authentication(NONADMIN_AUTH))
+                .with(csrf())
+                .with(testSecurityContext());
+
+        mockMvc.perform(request).andExpect(status().isBadRequest());
+
+        verify(mockUserOptionsService, never()).getProjectMounts(any(), any());
+    }
+
+    @Test
+    public void testDeleteMounts() throws Exception {
+        final String sharedDataId = "0b6f9a8e-4c1d-4e7a-9f3b-2d5c8e1a7f60";
+
+        final MockHttpServletRequestBuilder request = MockMvcRequestBuilders
+                .delete("/jupyterhub/mounts/" + sharedDataId)
+                .with(authentication(NONADMIN_AUTH))
+                .with(csrf())
+                .with(testSecurityContext());
+
+        mockMvc.perform(request).andExpect(status().isNoContent());
+
+        verify(mockUserOptionsService, times(1)).removeProjectMounts(eq(nonAdmin), eq(sharedDataId));
+    }
+
+    @Test
+    public void testDeleteMountsRejectsInvalidSharedDataId() throws Exception {
+        final MockHttpServletRequestBuilder request = MockMvcRequestBuilders
+                .delete("/jupyterhub/mounts/bad_id")
+                .with(authentication(NONADMIN_AUTH))
+                .with(csrf())
+                .with(testSecurityContext());
+
+        mockMvc.perform(request).andExpect(status().isBadRequest());
+
+        verify(mockUserOptionsService, never()).removeProjectMounts(any(), any());
     }
 
     @Test

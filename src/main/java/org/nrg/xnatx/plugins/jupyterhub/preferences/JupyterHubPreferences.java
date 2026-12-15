@@ -34,7 +34,9 @@ public class JupyterHubPreferences extends AbstractPreferenceBean {
     public static final String INACTIVITY_TIMEOUT_PREF_ID = "inactivityTimeout";
     public static final String MAX_SERVER_LIFETIME_PREF_ID = "maxServerLifetime";
     public static final String MAX_NAMED_SERVERS_PREF_ID = "maxNamedServers";
+    public static final String CLEANUP_ORPHANED_SHARED_DATA_PREF_ID = "cleanupOrphanedSharedData";
     public static final String SHARED_PROJECT_STRING = "jupyter-notebooks";
+    public static final String SHARED_MOUNTS_STRING = "jupyter-mounts";
     public static final String JUPYTERHUB_TOKEN = "jupyterHubToken";
 
 
@@ -335,6 +337,19 @@ public class JupyterHubPreferences extends AbstractPreferenceBean {
             setLongValue(maxServerLifetime, MAX_SERVER_LIFETIME_PREF_ID);
         } catch (InvalidPreferenceName e) {
             log.error("Invalid preference name 'maxServerLifetime': something is very wrong here.", e);
+        }
+    }
+
+    @NrgPreference(defaultValue = "true")
+    public boolean getCleanupOrphanedSharedData() {
+        return getBooleanValue(CLEANUP_ORPHANED_SHARED_DATA_PREF_ID);
+    }
+
+    public void setCleanupOrphanedSharedData(final boolean cleanupOrphanedSharedData) {
+        try {
+            setBooleanValue(cleanupOrphanedSharedData, CLEANUP_ORPHANED_SHARED_DATA_PREF_ID);
+        } catch (InvalidPreferenceName e) {
+            log.error("Invalid preference name 'cleanupOrphanedSharedData': something is very wrong here.", e);
         }
     }
 
