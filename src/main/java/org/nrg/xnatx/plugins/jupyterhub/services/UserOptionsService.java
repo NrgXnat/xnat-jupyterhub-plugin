@@ -23,7 +23,7 @@ public interface UserOptionsService {
     Map<String, String> getExperimentPaths(UserI user, List<String> experimentIds);
     Map<String, String> getImageScanPath(UserI user, Integer imageScanId);
     Map<String, String> getImageScanPaths(UserI user, List<Integer> imageScanIds);
-    List<Mount> getProjectMounts(UserI user, String sharedDataId) throws BaseXnatExperimentdata.UnknownPrimaryProjectException, DBPoolException, SQLException, InvalidArchiveStructure, IOException;
+    List<Mount> putProjectMounts(UserI user, String sharedDataId) throws BaseXnatExperimentdata.UnknownPrimaryProjectException, DBPoolException, SQLException, InvalidArchiveStructure, IOException;
     void removeProjectMounts(UserI user, String sharedDataId) throws IOException;
     Map<String, String> getStoredSearchPaths(UserI user, String storedSearchId, String projectId) throws BaseXnatExperimentdata.UnknownPrimaryProjectException, DBPoolException, SQLException, InvalidArchiveStructure, IOException;
 

@@ -97,7 +97,7 @@ public class DefaultUserOptionsServiceTest {
     }
 
     @Test
-    public void testGetProjectMountsGivesEachSharedProjectItsOwnLinks() throws Exception {
+    public void testPutProjectMountsReplacesLinksAndGivesEachSharedProjectItsOwn() throws Exception {
         when(mockJupyterHubPreferences.getPathTranslationArchivePrefix()).thenReturn("/data/xnat/archive");
         when(mockJupyterHubPreferences.getPathTranslationArchiveDockerPrefix()).thenReturn(".");
 
@@ -116,7 +116,9 @@ public class DefaultUserOptionsServiceTest {
             fileUtils.when(() -> FileUtils.createDirectoryForSharedData(eq(sharedPaths), any(Path.class), isNull()))
                      .thenAnswer(invocation -> Paths.get("/data/xnat/archive/SHARED.PROJECT.DATA.STORAGE.DIRECTORY").resolve(invocation.<Path>getArgument(1)));
 
-            final List<org.nrg.xnatx.plugins.jupyterhub.models.docker.Mount> mounts = userOptionsService.getProjectMounts(user, "abc-123");
+            final List<org.nrg.xnatx.plugins.jupyterhub.models.docker.Mount> mounts = userOptionsService.putProjectMounts(user, "abc-123");
+
+            fileUtils.verify(() -> FileUtils.removeCombinedFolder(Paths.get("jupyter-mounts", "andy", "abc-123")));
 
             assertThat(mounts, contains(
                     org.nrg.xnatx.plugins.jupyterhub.models.docker.Mount.builder().source("./SHARED.PROJECT.DATA.STORAGE.DIRECTORY/jupyter-mounts/andy/abc-123/ProjectA").target("/data/projects/ProjectA").type("bind").readOnly(true).build(),

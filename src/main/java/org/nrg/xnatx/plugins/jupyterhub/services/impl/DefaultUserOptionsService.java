@@ -440,9 +440,10 @@ public class DefaultUserOptionsService implements UserOptionsService {
     }
 
     @Override
-    public List<Mount> getProjectMounts(final UserI user, @Nullable final String sharedDataId) throws BaseXnatExperimentdata.UnknownPrimaryProjectException, DBPoolException, SQLException, InvalidArchiveStructure, IOException {
-        final Function<String, Path> sharedLinksDirectory = sharedDataId == null ? null : projectId -> getMountsSharedLinksDirectory(user, sharedDataId).resolve(projectId);
-        return toReadOnlyMounts(getProjectPaths(user, permissionsHelper.getReadableProjects(user), sharedLinksDirectory, null));
+    public List<Mount> putProjectMounts(final UserI user, final String sharedDataId) throws BaseXnatExperimentdata.UnknownPrimaryProjectException, DBPoolException, SQLException, InvalidArchiveStructure, IOException {
+        removeProjectMounts(user, sharedDataId);
+        final Path sharedLinksDirectory = getMountsSharedLinksDirectory(user, sharedDataId);
+        return toReadOnlyMounts(getProjectPaths(user, permissionsHelper.getReadableProjects(user), sharedLinksDirectory::resolve, null));
     }
 
     @Override

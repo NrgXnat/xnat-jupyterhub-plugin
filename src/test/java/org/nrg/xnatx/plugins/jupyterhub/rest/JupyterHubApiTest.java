@@ -633,14 +633,15 @@ public class JupyterHubApiTest {
     }
 
     @Test
-    public void testGetMounts() throws Exception {
+    public void testPutMounts() throws Exception {
+        final String sharedDataId = "0b6f9a8e-4c1d-4e7a-9f3b-2d5c8e1a7f60";
         final List<Mount> mounts = Arrays.asList(
                 Mount.builder().source("ProjectA/arc001").target("/data/projects/ProjectA/experiments").type("bind").readOnly(true).build(),
                 Mount.builder().source("ProjectB/resources").target("/data/projects/ProjectB/resources").type("bind").readOnly(true).build());
-        when(mockUserOptionsService.getProjectMounts(eq(nonAdmin), isNull())).thenReturn(mounts);
+        when(mockUserOptionsService.putProjectMounts(eq(nonAdmin), eq(sharedDataId))).thenReturn(mounts);
 
         final MockHttpServletRequestBuilder request = MockMvcRequestBuilders
-                .get("/jupyterhub/mounts")
+                .put("/jupyterhub/mounts/" + sharedDataId)
                 .accept(JSON)
                 .with(authentication(NONADMIN_AUTH))
                 .with(csrf())
@@ -659,27 +660,9 @@ public class JupyterHubApiTest {
     }
 
     @Test
-    public void testGetMountsWithSharedDataId() throws Exception {
-        final String sharedDataId = "0b6f9a8e-4c1d-4e7a-9f3b-2d5c8e1a7f60";
-
+    public void testPutMountsRejectsInvalidSharedDataId() throws Exception {
         final MockHttpServletRequestBuilder request = MockMvcRequestBuilders
-                .get("/jupyterhub/mounts")
-                .param("sharedDataId", sharedDataId)
-                .accept(JSON)
-                .with(authentication(NONADMIN_AUTH))
-                .with(csrf())
-                .with(testSecurityContext());
-
-        mockMvc.perform(request).andExpect(status().isOk());
-
-        verify(mockUserOptionsService, times(1)).getProjectMounts(eq(nonAdmin), eq(sharedDataId));
-    }
-
-    @Test
-    public void testGetMountsRejectsInvalidSharedDataId() throws Exception {
-        final MockHttpServletRequestBuilder request = MockMvcRequestBuilders
-                .get("/jupyterhub/mounts")
-                .param("sharedDataId", "../other-user")
+                .put("/jupyterhub/mounts/bad_id")
                 .accept(JSON)
                 .with(authentication(NONADMIN_AUTH))
                 .with(csrf())
@@ -687,7 +670,7 @@ public class JupyterHubApiTest {
 
         mockMvc.perform(request).andExpect(status().isBadRequest());
 
-        verify(mockUserOptionsService, never()).getProjectMounts(any(), any());
+        verify(mockUserOptionsService, never()).putProjectMounts(any(), any());
     }
 
     @Test

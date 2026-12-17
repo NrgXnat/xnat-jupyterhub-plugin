@@ -224,22 +224,19 @@ public class JupyterHubApi extends AbstractXapiRestController {
         return jupyterHubUserOptionsService.retrieveUserOptions(user, servername).orElseThrow(() -> new NotFoundException("User options not found."));
     }
 
-    @ApiOperation(value = "Returns read-only data mounts for every project the current user can read.",
+    @ApiOperation(value = "Makes read-only data mounts for every project the current user can read, replacing any made before with this ID.",
                   notes = "For a JupyterHub that starts servers itself instead of through XNAT. Mounts only: no image, hardware, or environment. "
-                          + "With a sharedDataId, projects with shared data are mounted from a directory of links that "
-                          + "lasts until the mounts are deleted with the same ID.",
+                          + "Projects with shared data are mounted from a directory of links that lasts until the mounts are deleted with the same ID.",
                   response = Mount.class, responseContainer = "List")
-    @ApiResponses({@ApiResponse(code = 200, message = "Successfully retrieved the mounts."),
+    @ApiResponses({@ApiResponse(code = 200, message = "The mounts."),
                    @ApiResponse(code = 400, message = "Invalid shared data ID."),
                    @ApiResponse(code = 401, message = "Must be authenticated to access the XNAT REST API."),
                    @ApiResponse(code = 500, message = "Unexpected error")})
-    @XapiRequestMapping(value = "/mounts", produces = APPLICATION_JSON_VALUE, method = GET, restrictTo = AccessLevel.Authenticated)
-    public List<Mount> getMounts(@ApiParam(value = "Letters, digits and dashes, at most 64 characters, such as a UUID.")
-                                 @RequestParam(value = "sharedDataId", required = false) final String sharedDataId) throws DataFormatException, BaseXnatExperimentdata.UnknownPrimaryProjectException, DBPoolException, SQLException, InvalidArchiveStructure, IOException {
-        if (sharedDataId != null) {
-            validateSharedDataId(sharedDataId);
-        }
-        return jupyterHubUserOptionsService.getProjectMounts(getSessionUser(), sharedDataId);
+    @XapiRequestMapping(value = "/mounts/{sharedDataId}", produces = APPLICATION_JSON_VALUE, method = PUT, restrictTo = AccessLevel.Authenticated)
+    public List<Mount> putMounts(@ApiParam(value = "Letters, digits and dashes, at most 64 characters, such as a UUID.", required = true)
+                                 @PathVariable("sharedDataId") final String sharedDataId) throws DataFormatException, BaseXnatExperimentdata.UnknownPrimaryProjectException, DBPoolException, SQLException, InvalidArchiveStructure, IOException {
+        validateSharedDataId(sharedDataId);
+        return jupyterHubUserOptionsService.putProjectMounts(getSessionUser(), sharedDataId);
     }
 
     @ApiOperation(value = "Removes the shared data links made for the current user's mounts with this ID.")
@@ -249,7 +246,7 @@ public class JupyterHubApi extends AbstractXapiRestController {
                    @ApiResponse(code = 500, message = "Unexpected error")})
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @XapiRequestMapping(value = "/mounts/{sharedDataId}", method = DELETE, restrictTo = AccessLevel.Authenticated)
-    public void deleteMounts(@ApiParam(value = "The ID used to get the mounts.", required = true)
+    public void deleteMounts(@ApiParam(value = "The ID the mounts were made with.", required = true)
                              @PathVariable("sharedDataId") final String sharedDataId) throws DataFormatException, IOException {
         validateSharedDataId(sharedDataId);
         jupyterHubUserOptionsService.removeProjectMounts(getSessionUser(), sharedDataId);
