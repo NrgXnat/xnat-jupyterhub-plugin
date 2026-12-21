@@ -2,12 +2,15 @@ package org.nrg.xnatx.plugins.jupyterhub.services.impl;
 
 import org.apache.commons.lang3.StringUtils;
 import org.junit.After;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 import org.junit.runner.RunWith;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.nrg.xdat.om.XnatProjectdata;
 import org.nrg.xdat.om.base.BaseXnatProjectdata;
+import org.nrg.xdat.preferences.SiteConfigPreferences;
 import org.nrg.xft.security.UserI;
 import org.nrg.xnat.utils.FileUtils;
 import org.nrg.xnat.compute.models.*;
@@ -19,6 +22,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit4.SpringJUnit4ClassRunner;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.*;
@@ -32,6 +36,8 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.when;
 
 @RunWith(SpringJUnit4ClassRunner.class)
@@ -41,12 +47,16 @@ public class DefaultUserOptionsServiceTest {
     @Autowired private DefaultUserOptionsService userOptionsService;
     @Autowired private JupyterHubPreferences mockJupyterHubPreferences;
     @Autowired private PermissionsHelper mockPermissionsHelper;
+    @Autowired private SiteConfigPreferences mockSiteConfigPreferences;
+
+    @Rule public TemporaryFolder archive = new TemporaryFolder();
 
     @After
     public void after() {
         Mockito.reset(
                 mockJupyterHubPreferences,
-                mockPermissionsHelper
+                mockPermissionsHelper,
+                mockSiteConfigPreferences
         );
     }
 
@@ -97,8 +107,29 @@ public class DefaultUserOptionsServiceTest {
     }
 
     @Test
-    public void testPutProjectMountsReplacesLinksAndGivesEachSharedProjectItsOwn() throws Exception {
-        when(mockJupyterHubPreferences.getPathTranslationArchivePrefix()).thenReturn("/data/xnat/archive");
+    public void testPutProjectMountsMakesLinksForEachSharedProject() throws Exception {
+        final List<org.nrg.xnatx.plugins.jupyterhub.models.docker.Mount> mounts = putProjectMountsWithSharedData("");
+
+        assertThat(mounts, contains(
+                org.nrg.xnatx.plugins.jupyterhub.models.docker.Mount.builder().source("./SHARED.PROJECT.DATA.STORAGE.DIRECTORY/jupyter-mounts/andy/_default/ProjectA").target("/data/projects/ProjectA").type("bind").readOnly(true).build(),
+                org.nrg.xnatx.plugins.jupyterhub.models.docker.Mount.builder().source("./SHARED.PROJECT.DATA.STORAGE.DIRECTORY/jupyter-mounts/andy/_default/ProjectB").target("/data/projects/ProjectB").type("bind").readOnly(true).build()));
+    }
+
+    @Test
+    public void testPutProjectMountsReusesExistingLinks() throws Exception {
+        Files.createDirectories(archive.getRoot().toPath().resolve("SHARED.PROJECT.DATA.STORAGE.DIRECTORY/jupyter-mounts/andy/gpu/ProjectA"));
+
+        final List<org.nrg.xnatx.plugins.jupyterhub.models.docker.Mount> mounts = putProjectMountsWithSharedData("gpu");
+
+        assertThat(mounts, contains(
+                org.nrg.xnatx.plugins.jupyterhub.models.docker.Mount.builder().source("./SHARED.PROJECT.DATA.STORAGE.DIRECTORY/jupyter-mounts/andy/gpu/ProjectA").target("/data/projects/ProjectA").type("bind").readOnly(true).build(),
+                org.nrg.xnatx.plugins.jupyterhub.models.docker.Mount.builder().source("./SHARED.PROJECT.DATA.STORAGE.DIRECTORY/jupyter-mounts/andy/gpu/ProjectB").target("/data/projects/ProjectB").type("bind").readOnly(true).build()));
+    }
+
+    private List<org.nrg.xnatx.plugins.jupyterhub.models.docker.Mount> putProjectMountsWithSharedData(final String servername) throws Exception {
+        final String archivePath = archive.getRoot().getAbsolutePath();
+        when(mockSiteConfigPreferences.getArchivePath()).thenReturn(archivePath);
+        when(mockJupyterHubPreferences.getPathTranslationArchivePrefix()).thenReturn(archivePath);
         when(mockJupyterHubPreferences.getPathTranslationArchiveDockerPrefix()).thenReturn(".");
 
         final UserI user = mock(UserI.class);
@@ -106,23 +137,39 @@ public class DefaultUserOptionsServiceTest {
         when(mockPermissionsHelper.getReadableProjects(user)).thenReturn(Arrays.asList("ProjectA", "ProjectB"));
 
         final Map<Path, Path> sharedPaths = Collections.singletonMap(
-                Paths.get("/data/xnat/archive/Other/arc001/Session1/SCANS/1/file.dcm"),
+                Paths.get(archivePath, "Other/arc001/Session1/SCANS/1/file.dcm"),
                 Paths.get("experiments/Session1/SCANS/1/file.dcm"));
+        final Path linksRoot = Paths.get(archivePath, "SHARED.PROJECT.DATA.STORAGE.DIRECTORY");
+        final Path existingProjectA = linksRoot.resolve(Paths.get("jupyter-mounts", "andy", servername.isEmpty() ? "_default" : servername, "ProjectA"));
+        final boolean reusesProjectA = Files.isDirectory(existingProjectA);
 
         try (MockedStatic<BaseXnatProjectdata> projects = mockStatic(BaseXnatProjectdata.class);
              MockedStatic<FileUtils> fileUtils = mockStatic(FileUtils.class)) {
             projects.when(() -> BaseXnatProjectdata.getXnatProjectdatasById(any(), eq(user), anyBoolean())).thenReturn(mock(XnatProjectdata.class));
             fileUtils.when(() -> FileUtils.getAllSharedPaths(any(), eq(user), anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean())).thenReturn(sharedPaths);
             fileUtils.when(() -> FileUtils.createDirectoryForSharedData(eq(sharedPaths), any(Path.class), isNull()))
-                     .thenAnswer(invocation -> Paths.get("/data/xnat/archive/SHARED.PROJECT.DATA.STORAGE.DIRECTORY").resolve(invocation.<Path>getArgument(1)));
+                     .thenAnswer(invocation -> linksRoot.resolve(invocation.<Path>getArgument(1)));
 
-            final List<org.nrg.xnatx.plugins.jupyterhub.models.docker.Mount> mounts = userOptionsService.putProjectMounts(user, "abc-123");
+            final List<org.nrg.xnatx.plugins.jupyterhub.models.docker.Mount> mounts = userOptionsService.putProjectMounts(user, servername);
 
-            fileUtils.verify(() -> FileUtils.removeCombinedFolder(Paths.get("jupyter-mounts", "andy", "abc-123")));
+            fileUtils.verify(() -> FileUtils.removeCombinedFolder(any()), never());
+            fileUtils.verify(() -> FileUtils.createDirectoryForSharedData(any(), eq(linksRoot.relativize(existingProjectA)), any()), times(reusesProjectA ? 0 : 1));
+            fileUtils.verify(() -> FileUtils.getAllSharedPaths(eq("ProjectA"), any(), anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean()), times(reusesProjectA ? 0 : 1));
+            return mounts;
+        }
+    }
 
-            assertThat(mounts, contains(
-                    org.nrg.xnatx.plugins.jupyterhub.models.docker.Mount.builder().source("./SHARED.PROJECT.DATA.STORAGE.DIRECTORY/jupyter-mounts/andy/abc-123/ProjectA").target("/data/projects/ProjectA").type("bind").readOnly(true).build(),
-                    org.nrg.xnatx.plugins.jupyterhub.models.docker.Mount.builder().source("./SHARED.PROJECT.DATA.STORAGE.DIRECTORY/jupyter-mounts/andy/abc-123/ProjectB").target("/data/projects/ProjectB").type("bind").readOnly(true).build()));
+    @Test
+    public void testRemoveProjectMounts() throws Exception {
+        final UserI user = mock(UserI.class);
+        when(user.getUsername()).thenReturn("andy");
+
+        try (MockedStatic<FileUtils> fileUtils = mockStatic(FileUtils.class)) {
+            userOptionsService.removeProjectMounts(user, "");
+            userOptionsService.removeProjectMounts(user, "gpu");
+
+            fileUtils.verify(() -> FileUtils.removeCombinedFolder(Paths.get("jupyter-mounts", "andy", "_default")));
+            fileUtils.verify(() -> FileUtils.removeCombinedFolder(Paths.get("jupyter-mounts", "andy", "gpu")));
         }
     }
 

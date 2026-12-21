@@ -634,14 +634,13 @@ public class JupyterHubApiTest {
 
     @Test
     public void testPutMounts() throws Exception {
-        final String sharedDataId = "0b6f9a8e-4c1d-4e7a-9f3b-2d5c8e1a7f60";
         final List<Mount> mounts = Arrays.asList(
                 Mount.builder().source("ProjectA/arc001").target("/data/projects/ProjectA/experiments").type("bind").readOnly(true).build(),
                 Mount.builder().source("ProjectB/resources").target("/data/projects/ProjectB/resources").type("bind").readOnly(true).build());
-        when(mockUserOptionsService.putProjectMounts(eq(nonAdmin), eq(sharedDataId))).thenReturn(mounts);
+        when(mockUserOptionsService.putProjectMounts(eq(nonAdmin), eq(""))).thenReturn(mounts);
 
         final MockHttpServletRequestBuilder request = MockMvcRequestBuilders
-                .put("/jupyterhub/mounts/" + sharedDataId)
+                .put("/jupyterhub/users/" + NON_ADMIN_USERNAME + "/mounts")
                 .accept(JSON)
                 .with(authentication(NONADMIN_AUTH))
                 .with(csrf())
@@ -660,9 +659,41 @@ public class JupyterHubApiTest {
     }
 
     @Test
-    public void testPutMountsRejectsInvalidSharedDataId() throws Exception {
+    public void testPutNamedMounts() throws Exception {
+        final List<Mount> mounts = Collections.singletonList(
+                Mount.builder().source("ProjectA/arc001").target("/data/projects/ProjectA/experiments").type("bind").readOnly(true).build());
+        when(mockUserOptionsService.putProjectMounts(eq(nonAdmin), eq("gpu.1"))).thenReturn(mounts);
+
         final MockHttpServletRequestBuilder request = MockMvcRequestBuilders
-                .put("/jupyterhub/mounts/bad_id")
+                .put("/jupyterhub/users/" + NON_ADMIN_USERNAME + "/mounts/gpu.1")
+                .accept(JSON)
+                .with(authentication(NONADMIN_AUTH))
+                .with(csrf())
+                .with(testSecurityContext());
+
+        final String response = mockMvc.perform(request).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+
+        assertEquals(mounts, mapper.readValue(response, new TypeReference<List<Mount>>() {}));
+    }
+
+    @Test
+    public void testPutMountsForAnotherUserIsForbidden() throws Exception {
+        final MockHttpServletRequestBuilder request = MockMvcRequestBuilders
+                .put("/jupyterhub/users/" + ADMIN_USERNAME + "/mounts")
+                .accept(JSON)
+                .with(authentication(NONADMIN_AUTH))
+                .with(csrf())
+                .with(testSecurityContext());
+
+        mockMvc.perform(request).andExpect(status().isForbidden());
+
+        verify(mockUserOptionsService, never()).putProjectMounts(any(), any());
+    }
+
+    @Test
+    public void testPutNamedMountsRejectsInvalidServerName() throws Exception {
+        final MockHttpServletRequestBuilder request = MockMvcRequestBuilders
+                .put("/jupyterhub/users/" + NON_ADMIN_USERNAME + "/mounts/_default")
                 .accept(JSON)
                 .with(authentication(NONADMIN_AUTH))
                 .with(csrf())
@@ -675,23 +706,47 @@ public class JupyterHubApiTest {
 
     @Test
     public void testDeleteMounts() throws Exception {
-        final String sharedDataId = "0b6f9a8e-4c1d-4e7a-9f3b-2d5c8e1a7f60";
-
         final MockHttpServletRequestBuilder request = MockMvcRequestBuilders
-                .delete("/jupyterhub/mounts/" + sharedDataId)
+                .delete("/jupyterhub/users/" + NON_ADMIN_USERNAME + "/mounts")
                 .with(authentication(NONADMIN_AUTH))
                 .with(csrf())
                 .with(testSecurityContext());
 
         mockMvc.perform(request).andExpect(status().isNoContent());
 
-        verify(mockUserOptionsService, times(1)).removeProjectMounts(eq(nonAdmin), eq(sharedDataId));
+        verify(mockUserOptionsService, times(1)).removeProjectMounts(eq(nonAdmin), eq(""));
     }
 
     @Test
-    public void testDeleteMountsRejectsInvalidSharedDataId() throws Exception {
+    public void testDeleteNamedMounts() throws Exception {
         final MockHttpServletRequestBuilder request = MockMvcRequestBuilders
-                .delete("/jupyterhub/mounts/bad_id")
+                .delete("/jupyterhub/users/" + NON_ADMIN_USERNAME + "/mounts/gpu.1")
+                .with(authentication(NONADMIN_AUTH))
+                .with(csrf())
+                .with(testSecurityContext());
+
+        mockMvc.perform(request).andExpect(status().isNoContent());
+
+        verify(mockUserOptionsService, times(1)).removeProjectMounts(eq(nonAdmin), eq("gpu.1"));
+    }
+
+    @Test
+    public void testDeleteMountsForAnotherUserIsForbidden() throws Exception {
+        final MockHttpServletRequestBuilder request = MockMvcRequestBuilders
+                .delete("/jupyterhub/users/" + ADMIN_USERNAME + "/mounts/gpu")
+                .with(authentication(NONADMIN_AUTH))
+                .with(csrf())
+                .with(testSecurityContext());
+
+        mockMvc.perform(request).andExpect(status().isForbidden());
+
+        verify(mockUserOptionsService, never()).removeProjectMounts(any(), any());
+    }
+
+    @Test
+    public void testDeleteNamedMountsRejectsInvalidServerName() throws Exception {
+        final MockHttpServletRequestBuilder request = MockMvcRequestBuilders
+                .delete("/jupyterhub/users/" + NON_ADMIN_USERNAME + "/mounts/_default")
                 .with(authentication(NONADMIN_AUTH))
                 .with(csrf())
                 .with(testSecurityContext());

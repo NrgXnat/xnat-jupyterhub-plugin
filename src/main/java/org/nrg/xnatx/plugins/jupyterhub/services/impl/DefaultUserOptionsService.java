@@ -54,6 +54,9 @@ import java.util.stream.Collectors;
 @Slf4j
 public class DefaultUserOptionsService implements UserOptionsService {
 
+    // Server names start with a letter or digit, so this cannot collide with one.
+    private static final String DEFAULT_SERVER_DIRECTORY = "_default";
+
     private final JupyterHubPreferences jupyterHubPreferences;
     private final UserWorkspaceService userWorkspaceService;
     private final SearchHelperServiceI searchHelperService;
@@ -94,20 +97,28 @@ public class DefaultUserOptionsService implements UserOptionsService {
     @Override
     public Map<String, String> getProjectPaths(final UserI user, final List<String> projectIds, @Nullable String eventTrackingId) throws BaseXnatExperimentdata.UnknownPrimaryProjectException, DBPoolException, SQLException, InvalidArchiveStructure, IOException {
         final Function<String, Path> sharedLinksDirectory = eventTrackingId == null ? null : projectId -> Paths.get(JupyterHubPreferences.SHARED_PROJECT_STRING, eventTrackingId);
-        return getProjectPaths(user, projectIds, sharedLinksDirectory, eventTrackingId);
+        return getProjectPaths(user, projectIds, sharedLinksDirectory, false, eventTrackingId);
     }
 
     /**
      * With a shared links directory for each project, a project with shared data is mounted as one directory of links
      * to its own and its shared data.
      */
-    private Map<String, String> getProjectPaths(final UserI user, final List<String> projectIds, @Nullable final Function<String, Path> sharedLinksDirectory, @Nullable final String eventTrackingId) throws BaseXnatExperimentdata.UnknownPrimaryProjectException, DBPoolException, SQLException, InvalidArchiveStructure, IOException {
+    private Map<String, String> getProjectPaths(final UserI user, final List<String> projectIds, @Nullable final Function<String, Path> sharedLinksDirectory, final boolean reuseSharedLinks, @Nullable final String eventTrackingId) throws BaseXnatExperimentdata.UnknownPrimaryProjectException, DBPoolException, SQLException, InvalidArchiveStructure, IOException {
         Map<String, String> projectPaths = new HashMap<>();
 
         for (String projectId: projectIds) {
             XnatProjectdata xnatProjectdata = XnatProjectdata.getXnatProjectdatasById(projectId, user, false);
             if (xnatProjectdata == null) {
                 continue;
+            }
+
+            if (reuseSharedLinks) {
+                final Path existing = sharedDataRoot().resolve(sharedLinksDirectory.apply(projectId));
+                if (Files.isDirectory(existing)) {
+                    projectPaths.put("/data/projects/" + projectId, existing.toString());
+                    continue;
+                }
             }
 
             final Map<Path, Path> allSharedPaths = sharedLinksDirectory == null
@@ -440,19 +451,22 @@ public class DefaultUserOptionsService implements UserOptionsService {
     }
 
     @Override
-    public List<Mount> putProjectMounts(final UserI user, final String sharedDataId) throws BaseXnatExperimentdata.UnknownPrimaryProjectException, DBPoolException, SQLException, InvalidArchiveStructure, IOException {
-        removeProjectMounts(user, sharedDataId);
-        final Path sharedLinksDirectory = getMountsSharedLinksDirectory(user, sharedDataId);
-        return toReadOnlyMounts(getProjectPaths(user, permissionsHelper.getReadableProjects(user), sharedLinksDirectory::resolve, null));
+    public List<Mount> putProjectMounts(final UserI user, final String servername) throws BaseXnatExperimentdata.UnknownPrimaryProjectException, DBPoolException, SQLException, InvalidArchiveStructure, IOException {
+        final Path sharedLinksDirectory = getMountsSharedLinksDirectory(user, servername);
+        return toReadOnlyMounts(getProjectPaths(user, permissionsHelper.getReadableProjects(user), sharedLinksDirectory::resolve, true, null));
     }
 
     @Override
-    public void removeProjectMounts(final UserI user, final String sharedDataId) throws IOException {
-        FileUtils.removeCombinedFolder(getMountsSharedLinksDirectory(user, sharedDataId));
+    public void removeProjectMounts(final UserI user, final String servername) throws IOException {
+        FileUtils.removeCombinedFolder(getMountsSharedLinksDirectory(user, servername));
     }
 
-    private Path getMountsSharedLinksDirectory(final UserI user, final String sharedDataId) {
-        return Paths.get(JupyterHubPreferences.SHARED_MOUNTS_STRING, user.getUsername(), sharedDataId);
+    private Path getMountsSharedLinksDirectory(final UserI user, final String servername) {
+        return Paths.get(JupyterHubPreferences.SHARED_MOUNTS_STRING, user.getUsername(), StringUtils.isEmpty(servername) ? DEFAULT_SERVER_DIRECTORY : servername);
+    }
+
+    private Path sharedDataRoot() {
+        return Paths.get(siteConfigPreferences.getArchivePath(), FileUtils.SHARED_PROJECT_DIRECTORY_STRING);
     }
 
     protected List<Mount> toReadOnlyMounts(final Map<String, String> paths) {

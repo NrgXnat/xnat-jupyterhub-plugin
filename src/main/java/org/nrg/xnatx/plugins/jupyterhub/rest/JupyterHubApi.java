@@ -57,7 +57,7 @@ import static org.springframework.web.bind.annotation.RequestMethod.*;
 @Slf4j
 public class JupyterHubApi extends AbstractXapiRestController {
 
-    private static final Pattern SHARED_DATA_ID = Pattern.compile("^[A-Za-z0-9-]{1,64}$");
+    private static final Pattern SERVER_NAME = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$");
 
     private final JupyterHubService jupyterHubService;
     private final UserOptionsService jupyterHubUserOptionsService;
@@ -224,37 +224,71 @@ public class JupyterHubApi extends AbstractXapiRestController {
         return jupyterHubUserOptionsService.retrieveUserOptions(user, servername).orElseThrow(() -> new NotFoundException("User options not found."));
     }
 
-    @ApiOperation(value = "Makes read-only data mounts for every project the current user can read, replacing any made before with this ID.",
-                  notes = "For a JupyterHub that starts servers itself instead of through XNAT. Mounts only: no image, hardware, or environment. "
-                          + "Projects with shared data are mounted from a directory of links that lasts until the mounts are deleted with the same ID.",
-                  response = Mount.class, responseContainer = "List")
+    private static final String MOUNTS_NOTES = "For a JupyterHub that starts servers itself; XNAT's own Jupyter launch does not use this. "
+                                               + "Mounts only: no image, hardware, or environment. Projects with shared data are mounted from a directory of links, "
+                                               + "made on the first call and reused until the mounts are deleted. Changes to the user's access apply after a delete and a new put.";
+
+    @ApiOperation(value = "Makes read-only data mounts of every project a user can read, for the user's default server.",
+                  notes = MOUNTS_NOTES, response = Mount.class, responseContainer = "List")
     @ApiResponses({@ApiResponse(code = 200, message = "The mounts."),
-                   @ApiResponse(code = 400, message = "Invalid shared data ID."),
                    @ApiResponse(code = 401, message = "Must be authenticated to access the XNAT REST API."),
+                   @ApiResponse(code = 403, message = "Not authorized."),
                    @ApiResponse(code = 500, message = "Unexpected error")})
-    @XapiRequestMapping(value = "/mounts/{sharedDataId}", produces = APPLICATION_JSON_VALUE, method = PUT, restrictTo = AccessLevel.Authenticated)
-    public List<Mount> putMounts(@ApiParam(value = "Letters, digits and dashes, at most 64 characters, such as a UUID.", required = true)
-                                 @PathVariable("sharedDataId") final String sharedDataId) throws DataFormatException, BaseXnatExperimentdata.UnknownPrimaryProjectException, DBPoolException, SQLException, InvalidArchiveStructure, IOException {
-        validateSharedDataId(sharedDataId);
-        return jupyterHubUserOptionsService.putProjectMounts(getSessionUser(), sharedDataId);
+    @XapiRequestMapping(value = "/users/{username}/mounts", produces = APPLICATION_JSON_VALUE, method = PUT, restrictTo = AccessLevel.User)
+    public List<Mount> putMounts(@ApiParam(value = "username", required = true) @PathVariable("username") @Username final String username) throws InsufficientPrivilegesException, BaseXnatExperimentdata.UnknownPrimaryProjectException, DBPoolException, SQLException, InvalidArchiveStructure, IOException {
+        return jupyterHubUserOptionsService.putProjectMounts(mountsUser(username), "");
     }
 
-    @ApiOperation(value = "Removes the shared data links made for the current user's mounts with this ID.")
-    @ApiResponses({@ApiResponse(code = 204, message = "Removed, or there was nothing to remove."),
-                   @ApiResponse(code = 400, message = "Invalid shared data ID."),
+    @ApiOperation(value = "Makes read-only data mounts of every project a user can read, for one of the user's named servers.",
+                  notes = MOUNTS_NOTES, response = Mount.class, responseContainer = "List")
+    @ApiResponses({@ApiResponse(code = 200, message = "The mounts."),
+                   @ApiResponse(code = 400, message = "Invalid server name."),
                    @ApiResponse(code = 401, message = "Must be authenticated to access the XNAT REST API."),
+                   @ApiResponse(code = 403, message = "Not authorized."),
+                   @ApiResponse(code = 500, message = "Unexpected error")})
+    @XapiRequestMapping(value = "/users/{username}/mounts/{servername}", produces = APPLICATION_JSON_VALUE, method = PUT, restrictTo = AccessLevel.User)
+    public List<Mount> putNamedMounts(@ApiParam(value = "username", required = true) @PathVariable("username") @Username final String username,
+                                      @ApiParam(value = "servername", required = true) @PathVariable("servername") final String servername) throws DataFormatException, InsufficientPrivilegesException, BaseXnatExperimentdata.UnknownPrimaryProjectException, DBPoolException, SQLException, InvalidArchiveStructure, IOException {
+        validateServerName(servername);
+        return jupyterHubUserOptionsService.putProjectMounts(mountsUser(username), servername);
+    }
+
+    @ApiOperation(value = "Removes the links made for the mounts of a user's default server.")
+    @ApiResponses({@ApiResponse(code = 204, message = "Removed, or there was nothing to remove."),
+                   @ApiResponse(code = 401, message = "Must be authenticated to access the XNAT REST API."),
+                   @ApiResponse(code = 403, message = "Not authorized."),
                    @ApiResponse(code = 500, message = "Unexpected error")})
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    @XapiRequestMapping(value = "/mounts/{sharedDataId}", method = DELETE, restrictTo = AccessLevel.Authenticated)
-    public void deleteMounts(@ApiParam(value = "The ID the mounts were made with.", required = true)
-                             @PathVariable("sharedDataId") final String sharedDataId) throws DataFormatException, IOException {
-        validateSharedDataId(sharedDataId);
-        jupyterHubUserOptionsService.removeProjectMounts(getSessionUser(), sharedDataId);
+    @XapiRequestMapping(value = "/users/{username}/mounts", method = DELETE, restrictTo = AccessLevel.User)
+    public void deleteMounts(@ApiParam(value = "username", required = true) @PathVariable("username") @Username final String username) throws InsufficientPrivilegesException, IOException {
+        jupyterHubUserOptionsService.removeProjectMounts(mountsUser(username), "");
     }
 
-    private static void validateSharedDataId(final String sharedDataId) throws DataFormatException {
-        if (!SHARED_DATA_ID.matcher(sharedDataId).matches()) {
-            throw new DataFormatException("Shared data ID must be 1 to 64 letters, digits and dashes.");
+    @ApiOperation(value = "Removes the links made for the mounts of one of a user's named servers.")
+    @ApiResponses({@ApiResponse(code = 204, message = "Removed, or there was nothing to remove."),
+                   @ApiResponse(code = 400, message = "Invalid server name."),
+                   @ApiResponse(code = 401, message = "Must be authenticated to access the XNAT REST API."),
+                   @ApiResponse(code = 403, message = "Not authorized."),
+                   @ApiResponse(code = 500, message = "Unexpected error")})
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @XapiRequestMapping(value = "/users/{username}/mounts/{servername}", method = DELETE, restrictTo = AccessLevel.User)
+    public void deleteNamedMounts(@ApiParam(value = "username", required = true) @PathVariable("username") @Username final String username,
+                                  @ApiParam(value = "servername", required = true) @PathVariable("servername") final String servername) throws DataFormatException, InsufficientPrivilegesException, IOException {
+        validateServerName(servername);
+        jupyterHubUserOptionsService.removeProjectMounts(mountsUser(username), servername);
+    }
+
+    private UserI mountsUser(final String username) throws InsufficientPrivilegesException {
+        final UserI user = getSessionUser();
+        if (!StringUtils.equals(user.getUsername(), username)) {
+            throw new InsufficientPrivilegesException(user.getUsername());
+        }
+        return user;
+    }
+
+    private static void validateServerName(final String servername) throws DataFormatException {
+        if (!SERVER_NAME.matcher(servername).matches()) {
+            throw new DataFormatException("Server name must be 1 to 64 letters, digits, dots, underscores and dashes, starting with a letter or digit.");
         }
     }
 
