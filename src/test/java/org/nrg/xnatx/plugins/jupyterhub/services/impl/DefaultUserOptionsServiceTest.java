@@ -10,11 +10,14 @@ import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.nrg.xdat.om.XnatProjectdata;
 import org.nrg.xdat.om.base.BaseXnatProjectdata;
+import org.nrg.xdat.entities.AliasToken;
 import org.nrg.xdat.preferences.SiteConfigPreferences;
+import org.nrg.xdat.services.AliasTokenService;
 import org.nrg.xft.security.UserI;
 import org.nrg.xnat.utils.FileUtils;
 import org.nrg.xnat.compute.models.*;
 import org.nrg.xnatx.plugins.jupyterhub.config.DefaultUserOptionsServiceConfig;
+import org.nrg.xnatx.plugins.jupyterhub.models.XnatToken;
 import org.nrg.xnatx.plugins.jupyterhub.models.docker.TaskTemplate;
 import org.nrg.xnatx.plugins.jupyterhub.preferences.JupyterHubPreferences;
 import org.nrg.xnatx.plugins.jupyterhub.utils.PermissionsHelper;
@@ -48,6 +51,7 @@ public class DefaultUserOptionsServiceTest {
     @Autowired private JupyterHubPreferences mockJupyterHubPreferences;
     @Autowired private PermissionsHelper mockPermissionsHelper;
     @Autowired private SiteConfigPreferences mockSiteConfigPreferences;
+    @Autowired private AliasTokenService mockAliasTokenService;
 
     @Rule public TemporaryFolder archive = new TemporaryFolder();
 
@@ -56,7 +60,8 @@ public class DefaultUserOptionsServiceTest {
         Mockito.reset(
                 mockJupyterHubPreferences,
                 mockPermissionsHelper,
-                mockSiteConfigPreferences
+                mockSiteConfigPreferences,
+                mockAliasTokenService
         );
     }
 
@@ -322,4 +327,36 @@ public class DefaultUserOptionsServiceTest {
 
 
 
+
+    @Test
+    public void testXnatTokenExpiresAfterTheRequestedTime() {
+        final UserI user = mock(UserI.class);
+        when(mockSiteConfigPreferences.getAliasTokenTimeout()).thenReturn("2 days");
+        when(mockAliasTokenService.issueTokenForUser(eq(user), eq(false), isNull(), eq(8 * 3600L))).thenReturn(token("alias-1"));
+
+        final XnatToken token = userOptionsService.issueXnatToken(user, 8 * 3600L);
+
+        assertEquals("alias-1", token.getAlias());
+        assertEquals("secret", token.getSecret());
+        assertEquals("2026-12-24T12:00:00Z", token.getExpires());
+    }
+
+    @Test
+    public void testXnatTokenNeverOutlivesTheSiteTimeout() {
+        final UserI user = mock(UserI.class);
+        when(mockSiteConfigPreferences.getAliasTokenTimeout()).thenReturn("2 days");
+        when(mockAliasTokenService.issueTokenForUser(any(UserI.class), anyBoolean(), isNull(), any(Long.class))).thenReturn(token("alias-2"));
+
+        userOptionsService.issueXnatToken(user, 7 * 86400L);
+
+        Mockito.verify(mockAliasTokenService).issueTokenForUser(eq(user), eq(false), isNull(), eq(2 * 86400L));
+    }
+
+    private static AliasToken token(final String alias) {
+        final AliasToken token = new AliasToken();
+        token.setAlias(alias);
+        token.setSecret("secret");
+        token.setEstimatedExpirationTime(Date.from(java.time.Instant.parse("2026-12-24T12:00:00Z")));
+        return token;
+    }
 }

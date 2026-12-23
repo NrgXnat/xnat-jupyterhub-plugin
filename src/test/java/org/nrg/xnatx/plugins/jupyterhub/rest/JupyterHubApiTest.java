@@ -705,6 +705,52 @@ public class JupyterHubApiTest {
     }
 
     @Test
+    public void testCreateXnatToken() throws Exception {
+        final XnatToken token = XnatToken.builder().alias("alias-1").secret("secret").expires("2026-12-24T12:00:00Z").build();
+        when(mockUserOptionsService.issueXnatToken(eq(nonAdmin), eq(28800L))).thenReturn(token);
+
+        final MockHttpServletRequestBuilder request = MockMvcRequestBuilders
+                .post("/jupyterhub/users/" + NON_ADMIN_USERNAME + "/tokens/xnat")
+                .param("expiresIn", "28800")
+                .accept(JSON)
+                .with(authentication(NONADMIN_AUTH))
+                .with(csrf())
+                .with(testSecurityContext());
+
+        final String response = mockMvc.perform(request).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+
+        assertEquals(token, mapper.readValue(response, XnatToken.class));
+    }
+
+    @Test
+    public void testCreateXnatTokenForAnotherUserIsForbidden() throws Exception {
+        final MockHttpServletRequestBuilder request = MockMvcRequestBuilders
+                .post("/jupyterhub/users/" + ADMIN_USERNAME + "/tokens/xnat")
+                .param("expiresIn", "28800")
+                .with(authentication(NONADMIN_AUTH))
+                .with(csrf())
+                .with(testSecurityContext());
+
+        mockMvc.perform(request).andExpect(status().isForbidden());
+
+        verify(mockUserOptionsService, never()).issueXnatToken(any(), any(Long.class));
+    }
+
+    @Test
+    public void testCreateXnatTokenRejectsANonPositiveExpiry() throws Exception {
+        final MockHttpServletRequestBuilder request = MockMvcRequestBuilders
+                .post("/jupyterhub/users/" + NON_ADMIN_USERNAME + "/tokens/xnat")
+                .param("expiresIn", "0")
+                .with(authentication(NONADMIN_AUTH))
+                .with(csrf())
+                .with(testSecurityContext());
+
+        mockMvc.perform(request).andExpect(status().isBadRequest());
+
+        verify(mockUserOptionsService, never()).issueXnatToken(any(), any(Long.class));
+    }
+
+    @Test
     public void testDeleteMounts() throws Exception {
         final MockHttpServletRequestBuilder request = MockMvcRequestBuilders
                 .delete("/jupyterhub/users/" + NON_ADMIN_USERNAME + "/mounts")

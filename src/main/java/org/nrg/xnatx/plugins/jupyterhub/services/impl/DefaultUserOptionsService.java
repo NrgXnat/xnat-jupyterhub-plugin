@@ -5,6 +5,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.nrg.framework.constants.Scope;
 import org.nrg.xdat.XDAT;
+import org.nrg.framework.orm.DatabaseHelper;
 import org.nrg.xdat.entities.AliasToken;
 import org.nrg.xdat.model.XnatSubjectassessordataI;
 import org.nrg.xdat.om.*;
@@ -26,6 +27,7 @@ import org.nrg.xnat.utils.FileUtils;
 import org.nrg.xnatx.plugins.jupyterhub.entities.UserOptionsEntity;
 import org.nrg.xnatx.plugins.jupyterhub.events.JupyterServerEvent;
 import org.nrg.xnatx.plugins.jupyterhub.events.JupyterServerEventI;
+import org.nrg.xnatx.plugins.jupyterhub.models.XnatToken;
 import org.nrg.xnatx.plugins.jupyterhub.models.XnatUserOptions;
 import org.nrg.xnatx.plugins.jupyterhub.models.docker.Mount;
 import org.nrg.xnatx.plugins.jupyterhub.models.docker.*;
@@ -459,6 +461,21 @@ public class DefaultUserOptionsService implements UserOptionsService {
     @Override
     public void removeProjectMounts(final UserI user, final String servername) throws IOException {
         FileUtils.removeCombinedFolder(getMountsSharedLinksDirectory(user, servername));
+    }
+
+    /**
+     * Issues an alias token that expires after the given time, or at the site's alias token timeout
+     * if that is sooner.
+     */
+    @Override
+    public XnatToken issueXnatToken(final UserI user, final long expiresInSeconds) {
+        final long siteTimeout = DatabaseHelper.convertPGIntervalToSeconds(siteConfigPreferences.getAliasTokenTimeout());
+        final AliasToken token = aliasTokenService.issueTokenForUser(user, false, null, Math.min(expiresInSeconds, siteTimeout));
+        return XnatToken.builder()
+                .alias(token.getAlias())
+                .secret(token.getSecret())
+                .expires(token.getEstimatedExpirationTime().toInstant().toString())
+                .build();
     }
 
     private Path getMountsSharedLinksDirectory(final UserI user, final String servername) {
