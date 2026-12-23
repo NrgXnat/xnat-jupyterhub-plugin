@@ -63,6 +63,17 @@ jupyterHubToken:
   description: >
     The service token used by XNAT to launch a user's Jupyter Notebook Servers
 
+cleanupOrphanedSharedData:
+  kind: panel.input.switchbox
+  id: cleanupOrphanedSharedData
+  name: cleanupOrphanedSharedData
+  label: Clean Up Orphaned Shared Data
+  onText: Enabled
+  offText: Disabled
+  description: >
+    Once a day, delete the shared data directories of Jupyter servers that are no longer running on JupyterHub. Turn
+    this off if XNAT does not start Jupyter servers itself.
+
 startTimeout:
   kind: panel.input.number
   id: startTimeout
@@ -307,6 +318,7 @@ jupyterhubPreferences:
     ${inactivityTimeout}
     ${startTimeout}
     ${stopTimeout}
+    ${cleanupOrphanedSharedData}
     ${pathTranslationSubhead}
     ${pathTranslationArchivePrefix}
     ${pathTranslationArchiveDockerPrefix}

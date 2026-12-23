@@ -1,5 +1,6 @@
 package org.nrg.xnatx.plugins.jupyterhub.rest;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.After;
 import org.junit.Before;
@@ -629,6 +630,176 @@ public class JupyterHubApiTest {
         XnatUserOptions responseUserOptions = mapper.readValue(response, XnatUserOptions.class);
 
         assertEquals(userOptions, responseUserOptions);
+    }
+
+    @Test
+    public void testPutMounts() throws Exception {
+        final List<Mount> mounts = Arrays.asList(
+                Mount.builder().source("ProjectA/arc001").target("/data/projects/ProjectA/experiments").type("bind").readOnly(true).build(),
+                Mount.builder().source("ProjectB/resources").target("/data/projects/ProjectB/resources").type("bind").readOnly(true).build());
+        when(mockUserOptionsService.putProjectMounts(eq(nonAdmin), eq(""))).thenReturn(mounts);
+
+        final MockHttpServletRequestBuilder request = MockMvcRequestBuilders
+                .put("/jupyterhub/users/" + NON_ADMIN_USERNAME + "/mounts")
+                .accept(JSON)
+                .with(authentication(NONADMIN_AUTH))
+                .with(csrf())
+                .with(testSecurityContext());
+
+        final String response =
+                mockMvc.perform(request)
+                        .andExpect(status().isOk())
+                        .andExpect(content().contentType(JSON))
+                        .andReturn()
+                        .getResponse()
+                        .getContentAsString();
+
+        final List<Mount> responseMounts = mapper.readValue(response, new TypeReference<List<Mount>>() {});
+        assertEquals(mounts, responseMounts);
+    }
+
+    @Test
+    public void testPutNamedMounts() throws Exception {
+        final List<Mount> mounts = Collections.singletonList(
+                Mount.builder().source("ProjectA/arc001").target("/data/projects/ProjectA/experiments").type("bind").readOnly(true).build());
+        when(mockUserOptionsService.putProjectMounts(eq(nonAdmin), eq("gpu.1"))).thenReturn(mounts);
+
+        final MockHttpServletRequestBuilder request = MockMvcRequestBuilders
+                .put("/jupyterhub/users/" + NON_ADMIN_USERNAME + "/mounts/gpu.1")
+                .accept(JSON)
+                .with(authentication(NONADMIN_AUTH))
+                .with(csrf())
+                .with(testSecurityContext());
+
+        final String response = mockMvc.perform(request).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+
+        assertEquals(mounts, mapper.readValue(response, new TypeReference<List<Mount>>() {}));
+    }
+
+    @Test
+    public void testPutMountsForAnotherUserIsForbidden() throws Exception {
+        final MockHttpServletRequestBuilder request = MockMvcRequestBuilders
+                .put("/jupyterhub/users/" + ADMIN_USERNAME + "/mounts")
+                .accept(JSON)
+                .with(authentication(NONADMIN_AUTH))
+                .with(csrf())
+                .with(testSecurityContext());
+
+        mockMvc.perform(request).andExpect(status().isForbidden());
+
+        verify(mockUserOptionsService, never()).putProjectMounts(any(), any());
+    }
+
+    @Test
+    public void testPutNamedMountsRejectsInvalidServerName() throws Exception {
+        final MockHttpServletRequestBuilder request = MockMvcRequestBuilders
+                .put("/jupyterhub/users/" + NON_ADMIN_USERNAME + "/mounts/_default")
+                .accept(JSON)
+                .with(authentication(NONADMIN_AUTH))
+                .with(csrf())
+                .with(testSecurityContext());
+
+        mockMvc.perform(request).andExpect(status().isBadRequest());
+
+        verify(mockUserOptionsService, never()).putProjectMounts(any(), any());
+    }
+
+    @Test
+    public void testCreateXnatToken() throws Exception {
+        final XnatToken token = XnatToken.builder().alias("alias-1").secret("secret").expires("2026-12-24T12:00:00Z").build();
+        when(mockUserOptionsService.issueXnatToken(eq(nonAdmin), eq(28800L))).thenReturn(token);
+
+        final MockHttpServletRequestBuilder request = MockMvcRequestBuilders
+                .post("/jupyterhub/users/" + NON_ADMIN_USERNAME + "/tokens/xnat")
+                .param("expiresIn", "28800")
+                .accept(JSON)
+                .with(authentication(NONADMIN_AUTH))
+                .with(csrf())
+                .with(testSecurityContext());
+
+        final String response = mockMvc.perform(request).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+
+        assertEquals(token, mapper.readValue(response, XnatToken.class));
+    }
+
+    @Test
+    public void testCreateXnatTokenForAnotherUserIsForbidden() throws Exception {
+        final MockHttpServletRequestBuilder request = MockMvcRequestBuilders
+                .post("/jupyterhub/users/" + ADMIN_USERNAME + "/tokens/xnat")
+                .param("expiresIn", "28800")
+                .with(authentication(NONADMIN_AUTH))
+                .with(csrf())
+                .with(testSecurityContext());
+
+        mockMvc.perform(request).andExpect(status().isForbidden());
+
+        verify(mockUserOptionsService, never()).issueXnatToken(any(), any(Long.class));
+    }
+
+    @Test
+    public void testCreateXnatTokenRejectsANonPositiveExpiry() throws Exception {
+        final MockHttpServletRequestBuilder request = MockMvcRequestBuilders
+                .post("/jupyterhub/users/" + NON_ADMIN_USERNAME + "/tokens/xnat")
+                .param("expiresIn", "0")
+                .with(authentication(NONADMIN_AUTH))
+                .with(csrf())
+                .with(testSecurityContext());
+
+        mockMvc.perform(request).andExpect(status().isBadRequest());
+
+        verify(mockUserOptionsService, never()).issueXnatToken(any(), any(Long.class));
+    }
+
+    @Test
+    public void testDeleteMounts() throws Exception {
+        final MockHttpServletRequestBuilder request = MockMvcRequestBuilders
+                .delete("/jupyterhub/users/" + NON_ADMIN_USERNAME + "/mounts")
+                .with(authentication(NONADMIN_AUTH))
+                .with(csrf())
+                .with(testSecurityContext());
+
+        mockMvc.perform(request).andExpect(status().isNoContent());
+
+        verify(mockUserOptionsService, times(1)).removeProjectMounts(eq(nonAdmin), eq(""));
+    }
+
+    @Test
+    public void testDeleteNamedMounts() throws Exception {
+        final MockHttpServletRequestBuilder request = MockMvcRequestBuilders
+                .delete("/jupyterhub/users/" + NON_ADMIN_USERNAME + "/mounts/gpu.1")
+                .with(authentication(NONADMIN_AUTH))
+                .with(csrf())
+                .with(testSecurityContext());
+
+        mockMvc.perform(request).andExpect(status().isNoContent());
+
+        verify(mockUserOptionsService, times(1)).removeProjectMounts(eq(nonAdmin), eq("gpu.1"));
+    }
+
+    @Test
+    public void testDeleteMountsForAnotherUserIsForbidden() throws Exception {
+        final MockHttpServletRequestBuilder request = MockMvcRequestBuilders
+                .delete("/jupyterhub/users/" + ADMIN_USERNAME + "/mounts/gpu")
+                .with(authentication(NONADMIN_AUTH))
+                .with(csrf())
+                .with(testSecurityContext());
+
+        mockMvc.perform(request).andExpect(status().isForbidden());
+
+        verify(mockUserOptionsService, never()).removeProjectMounts(any(), any());
+    }
+
+    @Test
+    public void testDeleteNamedMountsRejectsInvalidServerName() throws Exception {
+        final MockHttpServletRequestBuilder request = MockMvcRequestBuilders
+                .delete("/jupyterhub/users/" + NON_ADMIN_USERNAME + "/mounts/_default")
+                .with(authentication(NONADMIN_AUTH))
+                .with(csrf())
+                .with(testSecurityContext());
+
+        mockMvc.perform(request).andExpect(status().isBadRequest());
+
+        verify(mockUserOptionsService, never()).removeProjectMounts(any(), any());
     }
 
     @Test

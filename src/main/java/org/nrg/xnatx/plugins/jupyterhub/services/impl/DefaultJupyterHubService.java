@@ -581,6 +581,10 @@ public class DefaultJupyterHubService implements JupyterHubService {
      * method will delete that data.
      */
     public void cleanupOrphanedSharedDataDirs() {
+        if (!jupyterHubPreferences.getCleanupOrphanedSharedData()) {
+            log.debug("Not cleaning up orphaned shared data directories");
+            return;
+        }
         List<String> eventTrackingIds = jupyterHubClient.getUsers().stream().flatMap(user -> user.getServers().values()
                 .stream().map(server -> server.getUser_options().get("eventTrackingId"))).collect(Collectors.toList());
         Path baseDir = Paths.get(XDAT.getSiteConfigPreferences().getArchivePath(), FileUtils.SHARED_PROJECT_DIRECTORY_STRING,

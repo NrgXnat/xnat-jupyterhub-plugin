@@ -4,18 +4,22 @@ import io.swagger.annotations.*;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.nrg.framework.annotations.XapiRestController;
+import org.nrg.xapi.exceptions.DataFormatException;
 import org.nrg.xapi.exceptions.InsufficientPrivilegesException;
 import org.nrg.xapi.exceptions.NotFoundException;
 import org.nrg.xapi.rest.AbstractXapiRestController;
 import org.nrg.xapi.rest.AuthorizedRoles;
 import org.nrg.xapi.rest.Username;
 import org.nrg.xapi.rest.XapiRequestMapping;
+import org.nrg.xdat.om.base.BaseXnatExperimentdata;
 import org.nrg.xdat.security.helpers.AccessLevel;
 import org.nrg.xdat.security.services.RoleHolder;
 import org.nrg.xdat.security.services.UserManagementServiceI;
 import org.nrg.xdat.security.user.exceptions.UserInitException;
 import org.nrg.xdat.security.user.exceptions.UserNotFoundException;
+import org.nrg.xft.exception.DBPoolException;
 import org.nrg.xft.security.UserI;
+import org.nrg.xnat.exceptions.InvalidArchiveStructure;
 import org.nrg.xnat.tracking.entities.EventTrackingData;
 import org.nrg.xnat.tracking.services.EventTrackingDataHibernateService;
 import org.nrg.xnatx.plugins.jupyterhub.client.models.Hub;
@@ -23,20 +27,27 @@ import org.nrg.xnatx.plugins.jupyterhub.client.models.Server;
 import org.nrg.xnatx.plugins.jupyterhub.client.models.Token;
 import org.nrg.xnatx.plugins.jupyterhub.client.models.User;
 import org.nrg.xnatx.plugins.jupyterhub.models.ServerStartRequest;
+import org.nrg.xnatx.plugins.jupyterhub.models.XnatToken;
 import org.nrg.xnatx.plugins.jupyterhub.models.XnatUserOptions;
+import org.nrg.xnatx.plugins.jupyterhub.models.docker.Mount;
 import org.nrg.xnatx.plugins.jupyterhub.preferences.JupyterHubPreferences;
 import org.nrg.xnatx.plugins.jupyterhub.services.JupyterHubService;
 import org.nrg.xnatx.plugins.jupyterhub.services.UserOptionsService;
 import org.nrg.xnatx.plugins.jupyterhub.utils.RoleUtils;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
 
+import java.io.IOException;
+import java.sql.SQLException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 import static org.springframework.http.MediaType.APPLICATION_JSON_VALUE;
 import static org.springframework.web.bind.annotation.RequestMethod.*;
@@ -46,6 +57,8 @@ import static org.springframework.web.bind.annotation.RequestMethod.*;
 @RequestMapping("/jupyterhub")
 @Slf4j
 public class JupyterHubApi extends AbstractXapiRestController {
+
+    private static final Pattern SERVER_NAME = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$");
 
     private final JupyterHubService jupyterHubService;
     private final UserOptionsService jupyterHubUserOptionsService;
@@ -210,6 +223,92 @@ public class JupyterHubApi extends AbstractXapiRestController {
                                           @ApiParam(value = "servername", required = true) @PathVariable("servername") @Username final String servername) throws UserNotFoundException, UserInitException, NotFoundException {
         UserI user = getUserManagementService().getUser(username);
         return jupyterHubUserOptionsService.retrieveUserOptions(user, servername).orElseThrow(() -> new NotFoundException("User options not found."));
+    }
+
+    private static final String MOUNTS_NOTES = "For a JupyterHub that starts servers itself; XNAT's own Jupyter launch does not use this. "
+                                               + "Mounts only: no image, hardware, or environment. Projects with shared data are mounted from a directory of links, "
+                                               + "made on the first call and reused until the mounts are deleted. Changes to the user's access apply after a delete and a new put.";
+
+    @ApiOperation(value = "Makes read-only data mounts of every project a user can read, for the user's default server.",
+                  notes = MOUNTS_NOTES, response = Mount.class, responseContainer = "List")
+    @ApiResponses({@ApiResponse(code = 200, message = "The mounts."),
+                   @ApiResponse(code = 401, message = "Must be authenticated to access the XNAT REST API."),
+                   @ApiResponse(code = 403, message = "Not authorized."),
+                   @ApiResponse(code = 500, message = "Unexpected error")})
+    @XapiRequestMapping(value = "/users/{username}/mounts", produces = APPLICATION_JSON_VALUE, method = PUT, restrictTo = AccessLevel.User)
+    public List<Mount> putMounts(@ApiParam(value = "username", required = true) @PathVariable("username") @Username final String username) throws InsufficientPrivilegesException, BaseXnatExperimentdata.UnknownPrimaryProjectException, DBPoolException, SQLException, InvalidArchiveStructure, IOException {
+        return jupyterHubUserOptionsService.putProjectMounts(callerNamed(username), "");
+    }
+
+    @ApiOperation(value = "Makes read-only data mounts of every project a user can read, for one of the user's named servers.",
+                  notes = MOUNTS_NOTES, response = Mount.class, responseContainer = "List")
+    @ApiResponses({@ApiResponse(code = 200, message = "The mounts."),
+                   @ApiResponse(code = 400, message = "Invalid server name."),
+                   @ApiResponse(code = 401, message = "Must be authenticated to access the XNAT REST API."),
+                   @ApiResponse(code = 403, message = "Not authorized."),
+                   @ApiResponse(code = 500, message = "Unexpected error")})
+    @XapiRequestMapping(value = "/users/{username}/mounts/{servername}", produces = APPLICATION_JSON_VALUE, method = PUT, restrictTo = AccessLevel.User)
+    public List<Mount> putNamedMounts(@ApiParam(value = "username", required = true) @PathVariable("username") @Username final String username,
+                                      @ApiParam(value = "servername", required = true) @PathVariable("servername") final String servername) throws DataFormatException, InsufficientPrivilegesException, BaseXnatExperimentdata.UnknownPrimaryProjectException, DBPoolException, SQLException, InvalidArchiveStructure, IOException {
+        validateServerName(servername);
+        return jupyterHubUserOptionsService.putProjectMounts(callerNamed(username), servername);
+    }
+
+    @ApiOperation(value = "Removes the links made for the mounts of a user's default server.")
+    @ApiResponses({@ApiResponse(code = 204, message = "Removed, or there was nothing to remove."),
+                   @ApiResponse(code = 401, message = "Must be authenticated to access the XNAT REST API."),
+                   @ApiResponse(code = 403, message = "Not authorized."),
+                   @ApiResponse(code = 500, message = "Unexpected error")})
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @XapiRequestMapping(value = "/users/{username}/mounts", method = DELETE, restrictTo = AccessLevel.User)
+    public void deleteMounts(@ApiParam(value = "username", required = true) @PathVariable("username") @Username final String username) throws InsufficientPrivilegesException, IOException {
+        jupyterHubUserOptionsService.removeProjectMounts(callerNamed(username), "");
+    }
+
+    @ApiOperation(value = "Removes the links made for the mounts of one of a user's named servers.")
+    @ApiResponses({@ApiResponse(code = 204, message = "Removed, or there was nothing to remove."),
+                   @ApiResponse(code = 400, message = "Invalid server name."),
+                   @ApiResponse(code = 401, message = "Must be authenticated to access the XNAT REST API."),
+                   @ApiResponse(code = 403, message = "Not authorized."),
+                   @ApiResponse(code = 500, message = "Unexpected error")})
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @XapiRequestMapping(value = "/users/{username}/mounts/{servername}", method = DELETE, restrictTo = AccessLevel.User)
+    public void deleteNamedMounts(@ApiParam(value = "username", required = true) @PathVariable("username") @Username final String username,
+                                  @ApiParam(value = "servername", required = true) @PathVariable("servername") final String servername) throws DataFormatException, InsufficientPrivilegesException, IOException {
+        validateServerName(servername);
+        jupyterHubUserOptionsService.removeProjectMounts(callerNamed(username), servername);
+    }
+
+    @ApiOperation(value = "Issues an XNAT alias token for the signed-in user.",
+                  notes = "For a JupyterHub that starts servers itself, to give a server a token that ends with it. The token expires after "
+                          + "expiresIn seconds, or at the site's alias token timeout if that is sooner.",
+                  response = XnatToken.class)
+    @ApiResponses({@ApiResponse(code = 200, message = "The token."),
+                   @ApiResponse(code = 400, message = "expiresIn is not a positive number of seconds."),
+                   @ApiResponse(code = 401, message = "Must be authenticated to access the XNAT REST API."),
+                   @ApiResponse(code = 403, message = "Not authorized."),
+                   @ApiResponse(code = 500, message = "Unexpected error")})
+    @XapiRequestMapping(value = "/users/{username}/tokens/xnat", produces = APPLICATION_JSON_VALUE, method = POST, restrictTo = AccessLevel.User)
+    public XnatToken createXnatToken(@ApiParam(value = "username", required = true) @PathVariable("username") @Username final String username,
+                                     @ApiParam(value = "expiresIn", required = true) @RequestParam("expiresIn") final long expiresIn) throws DataFormatException, InsufficientPrivilegesException {
+        if (expiresIn <= 0) {
+            throw new DataFormatException("expiresIn must be a positive number of seconds.");
+        }
+        return jupyterHubUserOptionsService.issueXnatToken(callerNamed(username), expiresIn);
+    }
+
+    private UserI callerNamed(final String username) throws InsufficientPrivilegesException {
+        final UserI user = getSessionUser();
+        if (!StringUtils.equals(user.getUsername(), username)) {
+            throw new InsufficientPrivilegesException(user.getUsername());
+        }
+        return user;
+    }
+
+    private static void validateServerName(final String servername) throws DataFormatException {
+        if (!SERVER_NAME.matcher(servername).matches()) {
+            throw new DataFormatException("Server name must be 1 to 64 letters, digits, dots, underscores and dashes, starting with a letter or digit.");
+        }
     }
 
     @ApiOperation(value = "Event tracking for the Jupyter notebook server", hidden = true)
